@@ -12,7 +12,7 @@ import (
 )
 
 // The samples in testdata/ahe-golden are byte-for-byte copies of AHE's own
-// golden outputs (ahe-mcp 3f0ede7, branch feat/public-contract-versioning,
+// golden outputs (ahe-mcp b986289, branch develop,
 // internal/evidencequerymcp/testdata/golden). They are protocol samples of a
 // synthetic blocked root, not evidence about any database.
 func goldenSample(t *testing.T, name string) []byte {
