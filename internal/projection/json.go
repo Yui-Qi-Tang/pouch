@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/Yui-Qi-Tang/pouch/internal/strictjson"
 )
 
 func decodeGraph(raw []byte) (Graph, error) {
@@ -148,48 +148,6 @@ func validateGraph(g Graph) error {
 	return nil
 }
 
-// uniqueJSON rejects duplicates and case aliases before encoding/json can
-// silently overwrite them. Opaque provider values, including null, stay opaque.
-func uniqueJSON(d *json.Decoder, depth int) error {
-	if depth > 32 {
-		return errors.New("JSON exceeds nesting limit")
-	}
-	token, err := d.Token()
-	if err != nil {
-		return err
-	}
-	delim, container := token.(json.Delim)
-	if depth == 0 && (!container || delim != '{') {
-		return errors.New("graph must be a JSON object")
-	}
-	if !container {
-		return nil
-	}
-	seen := make(map[string]bool)
-	for d.More() {
-		if delim == '{' {
-			token, err := d.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := token.(string)
-			if !ok {
-				return errors.New("invalid JSON object key")
-			}
-			normalized := strings.ToLower(key)
-			if seen[normalized] {
-				return fmt.Errorf("duplicate or aliased JSON key %q", key)
-			}
-			seen[normalized] = true
-		}
-		if err := uniqueJSON(d, depth+1); err != nil {
-			return err
-		}
-	}
-	_, err = d.Token()
-	return err
-}
-
 func attributes(record Record, reserved ...string) (Record, error) {
 	for key := range record {
 		for _, name := range reserved {
@@ -293,17 +251,30 @@ func (g *Graph) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// graphRules reject duplicate and case-aliased keys and trailing data, and
+// require an object root. Provider values, including null, stay opaque.
+var graphRules = strictjson.Rules{MaxBytes: MaxBytes, MaxDepth: 32, FoldKeys: true, ObjectRoot: true, AllowNull: func(string) bool { return true }}
+
 func strictObjectJSON(raw []byte) error {
-	if len(raw) > MaxBytes || !utf8.Valid(raw) {
-		return errors.New("invalid JSON size or UTF-8")
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if err := uniqueJSON(d, 0); err != nil {
+	err := strictjson.Check(raw, graphRules)
+	var e *strictjson.Error
+	if !errors.As(err, &e) {
 		return err
 	}
-	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+	switch e.Kind {
+	case strictjson.KindBound:
+		return errors.New("invalid JSON size or UTF-8")
+	case strictjson.KindDepth:
+		return errors.New("JSON exceeds nesting limit")
+	case strictjson.KindObjectRequired:
+		return errors.New("graph must be a JSON object")
+	case strictjson.KindDuplicate:
+		return fmt.Errorf("duplicate or aliased JSON key %q", e.Key)
+	case strictjson.KindTrailing:
 		return errors.New("trailing JSON")
 	}
-	return nil
+	if e.Err != nil {
+		return e.Err
+	}
+	return e
 }

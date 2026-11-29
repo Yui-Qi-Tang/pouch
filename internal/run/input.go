@@ -2,17 +2,14 @@
 package run
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/Yui-Qi-Tang/pouch/internal/strictjson"
 	"github.com/Yui-Qi-Tang/pouch/internal/validation"
 )
 
@@ -125,83 +122,30 @@ func readFile(path string, limit int) ([]byte, error) {
 }
 
 // decodeExact rejects duplicate/aliased members, missing fields and coercions.
+// manifestRules reject duplicate and case-aliased keys, unknown and missing
+// fields, and trailing data. Null values are allowed.
+var manifestRules = strictjson.Rules{MaxBytes: validation.MaxBytes, MaxDepth: 32, FoldKeys: true, AllowNull: func(string) bool { return true }}
+
 func decodeExact(raw []byte, dst any) error {
-	if len(raw) > validation.MaxBytes || !utf8.Valid(raw) {
+	err := strictjson.Decode(raw, dst, manifestRules)
+	var e *strictjson.Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	switch e.Kind {
+	case strictjson.KindBound:
 		return errors.New("json bound or utf8")
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var visit func(int) error
-	visit = func(depth int) error {
-		if depth > 32 {
-			return errors.New("json depth")
-		}
-		t, err := d.Token()
-		if err != nil {
-			return err
-		}
-		delim, ok := t.(json.Delim)
-		if !ok {
-			return nil
-		}
-		if delim != '{' && delim != '[' {
-			return errors.New("json container")
-		}
-		seen := map[string]bool{}
-		for d.More() {
-			if delim == '{' {
-				k, err := d.Token()
-				if err != nil {
-					return err
-				}
-				name, ok := k.(string)
-				if !ok {
-					return errors.New("json key")
-				}
-				key := strings.ToLower(name)
-				if seen[key] {
-					return errors.New("duplicate json key")
-				}
-				seen[key] = true
-			}
-			if err := visit(depth + 1); err != nil {
-				return err
-			}
-		}
-		_, err = d.Token()
-		return err
-	}
-	if err := visit(0); err != nil {
-		return err
-	}
-	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+	case strictjson.KindDepth:
+		return errors.New("json depth")
+	case strictjson.KindDuplicate:
+		return errors.New("duplicate json key")
+	case strictjson.KindTrailing:
 		return errors.New("json trailing data")
-	}
-	d = json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(dst); err != nil {
-		return err
-	}
-	normalized, err := json.Marshal(dst)
-	if err != nil {
-		return err
-	}
-	var left, right any
-	for i, b := range [][]byte{raw, normalized} {
-		dec := json.NewDecoder(bytes.NewReader(b))
-		dec.UseNumber()
-		var v any
-		if err := dec.Decode(&v); err != nil {
-			return err
-		}
-		if i == 0 {
-			left = v
-		} else {
-			right = v
-		}
-	}
-	if !reflect.DeepEqual(left, right) {
+	case strictjson.KindFieldsOrTypes:
 		return errors.New("json fields or types mismatch")
 	}
-	return nil
+	if e.Err != nil {
+		return e.Err
+	}
+	return e
 }

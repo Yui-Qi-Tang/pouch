@@ -43,6 +43,7 @@ Current directories:
 ```text
 cmd/pouch/               Local commands and explicit optional AHE commands
 cmd/pouch-validate/      Preserved standalone v1 validator CLI
+internal/strictjson/    Duplicate-, alias- and trailing-value checks shared by strict inputs
 internal/validation/    Original authority, evaluator, replay, DFS/BFS and receipts
 internal/projection/    Provider-neutral canonical graph incidence matrices
 internal/planning/      Declared action matrices and bounded search over Calx encodings
