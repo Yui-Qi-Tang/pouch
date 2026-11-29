@@ -200,7 +200,7 @@ func verifyAutomaton(ctx context.Context, args []string, out, errout io.Writer) 
 		fmt.Fprintln(errout, e)
 		return rejectionCode(e)
 	}
-	if e = output(out, receipt); e != nil {
+	if e := output(out, receipt); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}

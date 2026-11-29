@@ -65,10 +65,10 @@ func (p *Prepared) BindRuntime(ctx context.Context, pkg, materialRaw, evidenceRa
 	}
 	var m Materialization
 	var e RuntimeEvidence
-	if err = decode(materialRaw, &m); err != nil {
+	if err := decode(materialRaw, &m); err != nil {
 		return result, err
 	}
-	if err = decode(evidenceRaw, &e); err != nil {
+	if err := decode(evidenceRaw, &e); err != nil {
 		return result, err
 	}
 	if m.SchemaVersion != "pouch-materialization/v1" || m.SpaceSHA256 != p.digest || m.PackageSHA256 != receipt.PackageSHA256 || m.AuthoritySHA256 != receipt.AuthoritySHA256 || !maps.Equal(m.Choices, choices) || !reflect.DeepEqual(m.Validation, receipt) || m.RuntimeStatus != "NOT_RUN" || len(m.Files) != len(p.space.Files) {

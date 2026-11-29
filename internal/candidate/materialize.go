@@ -100,7 +100,7 @@ func (p *Prepared) Materialize(ctx context.Context, pkg []byte, rootDir, outDir 
 	var patch strings.Builder
 	total := 0
 	for _, f := range p.space.Files {
-		if err = ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return m, err
 		}
 		before, mode, err := readFile(root, f.Path)
@@ -133,19 +133,19 @@ func (p *Prepared) Materialize(ctx context.Context, pkg []byte, rootDir, outDir 
 	}
 	m.PatchSHA256 = validation.Digest([]byte(patch.String()))
 	// Output must be new. Partial writes remain diagnostic artifacts on I/O failure.
-	if err = os.Mkdir(outDir, 0755); err != nil {
+	if err := os.Mkdir(outDir, 0755); err != nil {
 		return m, err
 	}
 	for _, f := range m.Files {
 		target := filepath.Join(outDir, "files", f.Path)
-		if err = os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 			return m, err
 		}
-		if err = os.WriteFile(target, contents[f.Path], os.FileMode(f.Mode)); err != nil {
+		if err := os.WriteFile(target, contents[f.Path], os.FileMode(f.Mode)); err != nil {
 			return m, err
 		}
 	}
-	if err = os.WriteFile(filepath.Join(outDir, "candidate.patch"), []byte(patch.String()), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(outDir, "candidate.patch"), []byte(patch.String()), 0644); err != nil {
 		return m, err
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")

@@ -195,7 +195,7 @@ func (p *Prepared) Validate(ctx context.Context, raw []byte) (validation.Receipt
 		return r, nil, err
 	}
 	var pkg validation.Package
-	if err = json.Unmarshal(raw, &pkg); err != nil {
+	if err := json.Unmarshal(raw, &pkg); err != nil {
 		return r, nil, err
 	}
 	choices := maps.Clone(pkg.Forward.States[len(pkg.Forward.States)-1])

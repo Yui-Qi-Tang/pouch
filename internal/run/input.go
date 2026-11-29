@@ -68,7 +68,7 @@ func ReadSources(binding map[string]string, expectedSHA, requestID, sourceManife
 	if err != nil {
 		return m, nil, err
 	}
-	if err = decodeExact(mraw, &m); err != nil {
+	if err := decodeExact(mraw, &m); err != nil {
 		return m, nil, fmt.Errorf("source manifest: %w", err)
 	}
 	if m.SchemaVersion != "pouch-sources/v1" || m.AuthoritySHA256 != expectedSHA || m.RequestID != requestID || len(m.Sources) != len(binding) {

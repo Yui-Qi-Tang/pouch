@@ -173,7 +173,7 @@ func solve(ctx context.Context, args []string, out, errout io.Writer) int {
 			return 2
 		}
 	}
-	if e = os.Mkdir(*dir, 0755); e != nil {
+	if e := os.Mkdir(*dir, 0755); e != nil {
 		fmt.Fprintln(errout, "output directory must be new:", e)
 		return 2
 	}
@@ -234,7 +234,7 @@ func solve(ctx context.Context, args []string, out, errout io.Writer) int {
 			bundle.Diagnostics = append(bundle.Diagnostics, check.Status)
 		}
 	}
-	if e = run.SaveBundle(*dir, bundle); e != nil {
+	if e := run.SaveBundle(*dir, bundle); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
@@ -253,7 +253,7 @@ func solve(ctx context.Context, args []string, out, errout io.Writer) int {
 		fmt.Fprintln(errout, closeErr)
 		return 2
 	}
-	if e = run.Seal(*dir); e != nil {
+	if e := run.Seal(*dir); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
@@ -273,7 +273,7 @@ func solve(ctx context.Context, args []string, out, errout io.Writer) int {
 			summary.Complete = false
 		}
 	}
-	if e = output(out, summary); e != nil {
+	if e := output(out, summary); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
@@ -362,7 +362,7 @@ func verify(ctx context.Context, args []string, out, errout io.Writer) int {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
-	if e = output(out, receipt); e != nil {
+	if e := output(out, receipt); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
@@ -385,20 +385,20 @@ func render(args []string, out, errout io.Writer) error {
 	var version struct {
 		SchemaVersion string `json:"schema_version"`
 	}
-	if e = json.Unmarshal(raw, &version); e != nil {
+	if e := json.Unmarshal(raw, &version); e != nil {
 		return e
 	}
 	var draw func(io.Writer) error
 	switch version.SchemaVersion {
 	case "pouch-bundle/v1":
 		var b run.Bundle
-		if e = json.Unmarshal(raw, &b); e != nil {
+		if e := json.Unmarshal(raw, &b); e != nil {
 			return e
 		}
 		draw = func(w io.Writer) error { return presentation.Render(w, b) }
 	case automata.BundleVersion:
 		var b automata.Bundle
-		if e = json.Unmarshal(raw, &b); e != nil {
+		if e := json.Unmarshal(raw, &b); e != nil {
 			return e
 		}
 		draw = func(w io.Writer) error { return presentation.RenderAutomaton(w, b) }

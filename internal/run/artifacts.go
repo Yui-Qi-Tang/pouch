@@ -52,7 +52,7 @@ func AttachEvidence(b *Bundle, in Inputs, raw []byte, expected, dir string) erro
 		return err
 	}
 	b.EvidenceMatrix = matrix
-	if err = writeBytes(dir, "evidence-graph.json", raw); err != nil {
+	if err := writeBytes(dir, "evidence-graph.json", raw); err != nil {
 		return err
 	}
 	return writeJSON(dir, "evidence-matrix.json", matrix)

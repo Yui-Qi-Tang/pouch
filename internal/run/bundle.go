@@ -238,7 +238,7 @@ func certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 				return refuseRejection(err)
 			}
 			pr.PackageFile = "packages/" + path.ID + ".json"
-			if err = writeBytes(outputDir, pr.PackageFile, raw); err != nil {
+			if err := writeBytes(outputDir, pr.PackageFile, raw); err != nil {
 				return err
 			}
 			pr.Receipt = &receipt
