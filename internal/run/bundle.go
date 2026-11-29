@@ -247,19 +247,21 @@ func certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		}
 		b.Paths = append(b.Paths, pr)
 	}
-	b.Complete = complete
 	if len(result.Forward) > 0 {
 		b.Status = StatusFound
 	} else if result.ForwardComplete && check.Complete && check.Matches && reachErr == nil {
 		if forwardReach.Witness == nil {
-			b.Status = StatusNoPathInModel
+			// The status is set only once its closure evidence is saved.
 			if err := writeJSON(outputDir, "forward-closure.json", forwardReach); err != nil {
 				return err
 			}
+			b.Status = StatusNoPathInModel
 		} else {
 			b.Status = StatusNoPathWithinBound
 		}
 	}
+	// Complete is set last, so an error above leaves it false.
+	b.Complete = complete
 	if !complete {
 		b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
 	}

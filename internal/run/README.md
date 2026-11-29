@@ -87,9 +87,10 @@ some forward paths survive but later work failed. `Bundle.Complete=false` keeps
 that result incomplete. `Search.Status=NO_PATH_WITHIN_BOUND` can become bundle
 `NO_PATH_IN_MODEL` only through the separate original-rule closure check. If
 that check stops at the reached-state budget, the bundle stays `INCONCLUSIVE`.
-That closure is saved as `forward-closure.json`. If the file cannot be written,
-`Certify` returns the write error and the status stays `NO_PATH_IN_MODEL`
-without the file, and `pouch solve` exits 2.
+That closure is saved as `forward-closure.json`, and the status becomes
+`NO_PATH_IN_MODEL` only after the file is written. If the write fails, `Certify`
+returns the error, the status stays `INCONCLUSIVE` with `Complete=false`, and
+`pouch solve` exits 2.
 Always consume `(Bundle, error)` together; an error can leave intermediate
 fields populated without a final receipt.
 

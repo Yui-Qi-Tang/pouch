@@ -73,7 +73,15 @@ func branchInput(t *testing.T) Inputs {
 	t.Helper()
 	s0, s1, s2 := validation.State{"x": "0"}, validation.State{"x": "1"}, validation.State{"x": "2"}
 	actions := []validation.Action{{ID: "a", Guard: s0, Effect: s1, Frame: []string{}}, {ID: "b", Guard: s0, Effect: s2, Frame: []string{}}, {ID: "c", Guard: s2, Effect: s1, Frame: []string{}}}
-	c := validation.Contract{SchemaVersion: validation.Version, RequestID: "q", SourceBinding: map[string]string{"source:1": validation.Digest([]byte("rule"))}, Assumptions: map[string]string{}, Model: validation.Model{Fields: map[string][]string{"x": {"0", "1", "2"}}, Forbidden: []validation.State{}, Actions: actions}, Start: s0, Goal: s1, Baseline: s0, ForwardLimit: 2, ReturnLimit: 0}
+	return xInput(t, actions, s1, 2)
+}
+
+// xInput builds inputs for a model with one field x over 0, 1 and 2, starting
+// and returning at x=0.
+func xInput(t *testing.T, actions []validation.Action, goal validation.State, forwardLimit int) Inputs {
+	t.Helper()
+	s0 := validation.State{"x": "0"}
+	c := validation.Contract{SchemaVersion: validation.Version, RequestID: "q", SourceBinding: map[string]string{"source:1": validation.Digest([]byte("rule"))}, Assumptions: map[string]string{}, Model: validation.Model{Fields: map[string][]string{"x": {"0", "1", "2"}}, Forbidden: []validation.State{}, Actions: actions}, Start: s0, Goal: goal, Baseline: s0, ForwardLimit: forwardLimit, ReturnLimit: 0}
 	raw, e := json.Marshal(c)
 	if e != nil {
 		t.Fatal(e)
@@ -83,6 +91,30 @@ func branchInput(t *testing.T) Inputs {
 		t.Fatal(e)
 	}
 	return Inputs{Authority: a, AuthorityRaw: raw, Content: map[string][]byte{"source:1": []byte("rule")}, Sources: SourceManifest{SchemaVersion: "pouch-sources/v1", AuthoritySHA256: validation.Digest(raw), RequestID: "q", Sources: []Source{{ID: "source:1", File: "source.txt", SHA256: c.SourceBinding["source:1"]}}}}
+}
+
+func TestNoPathInModelNeedsSavedClosure(t *testing.T) {
+	// x=2 is never reached: the only action moves x from 0 to 1.
+	in := xInput(t, []validation.Action{{ID: "a", Guard: validation.State{"x": "0"}, Effect: validation.State{"x": "1"}, Frame: []string{}}}, validation.State{"x": "2"}, 1)
+	r := planning.Result{ForwardComplete: true, Complete: true, Forward: []planning.Path{}, Returns: []planning.Return{}}
+	dir := t.TempDir()
+	b, e := Certify(t.Context(), in, r, dir)
+	if e != nil || b.Status != StatusNoPathInModel || !b.Complete {
+		t.Fatalf("%+v %v", b, e)
+	}
+	if _, e := os.Stat(filepath.Join(dir, "forward-closure.json")); e != nil {
+		t.Fatal(e)
+	}
+	// An existing file makes the exclusive write fail, so the claim lacks its
+	// evidence and must not be made.
+	dir = t.TempDir()
+	if e := os.WriteFile(filepath.Join(dir, "forward-closure.json"), []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	b, e = Certify(t.Context(), in, r, dir)
+	if e == nil || b.Status != StatusInconclusive || b.Complete {
+		t.Fatalf("failed closure write: %+v %v", b, e)
+	}
 }
 
 func TestCertifyRejectsFalseClaims(t *testing.T) {
