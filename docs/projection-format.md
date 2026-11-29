@@ -12,9 +12,10 @@ Required root fields are `schema_version`, nonempty `snapshot_id`, `nodes` and
 `edges`. Each node has a unique nonempty `id`. Each edge has a unique nonempty
 `id`, `from`, `to` and `relation`; both endpoints must exist. Empty graphs,
 isolated nodes, self-loops, parallel edges and unknown relation labels are
-supported. Duplicate JSON keys and case aliases of structural fields are
-rejected. Other fields remain raw JSON sidecars, including payloads, provenance,
-AND parent manifests, source bindings, scope, truncation and unknown values.
+supported. Within any object, including sidecars, duplicate keys and keys that
+differ only in case are rejected. Other fields remain raw JSON sidecars,
+including payloads, provenance, AND parent manifests, source bindings, scope,
+truncation and unknown values.
 
 This is topology validation, not native AHE schema validation or proof that a
 parent manifest is complete, a source is true, or a graph covers a requirement.
