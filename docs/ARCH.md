@@ -1,6 +1,6 @@
 # Pouch Architecture & Specification
 
-Document version: `design.4`; project version: `0.1.0-dev`; 2026-10-04.
+Document version: `design.5`; project version: `0.1.0-dev`; 2026-11-29.
 
 This document records the agreed product direction and the current Go implementation. Exact implemented wire types live in the Go packages and format documents. Future objectives are marked explicitly; implementation acceptance is recorded separately.
 

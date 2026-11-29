@@ -1,6 +1,6 @@
 # Pouch: Graphs, Matrices, SAT, and Verifiable Evolution
 
-Document version: `theory.2`; 2026-10-04. This document applies to the finite, deterministic model with complete state described in [ARCH](ARCH.md).
+Document version: `theory.3`; 2026-11-29. This document applies to the finite, deterministic declared-action model with complete state described in [ARCH](ARCH.md). The lattice gas examples in §8 use synchronous automata, whose choice bits can give a state several successors.
 
 This document defines the mathematical objects and validation obligations the product must follow. The Go product implements finite path/closure validation, graph projection, matrix/CNF encoding, SAT enumeration and HTML/JSON presentation. It also compiles caller-declared finite candidate spaces and binds materialized patches to external runtime records; it does not derive semantic constraints from raw evidence. The definitions, short derivations, and references below do not constitute a general correctness proof for the new encoder.
 
