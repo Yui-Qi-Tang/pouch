@@ -79,10 +79,27 @@ type Bundle struct {
 // return when the run closes without reaching the baseline.
 func Certify(ctx context.Context, a *Authority, digest string, sources run.SourceManifest, result Result) (Bundle, error) {
 	b := Bundle{SchemaVersion: BundleVersion, ProjectVersion: "0.1.0-dev", RequestID: a.RequestID(), AuthoritySHA256: digest, Status: StatusInconclusive, ConclusionKind: "model_conditional_conclusion", Sources: sources, Bits: a.system.bits, Display: a.display, Search: result, RecoveryStatus: RecoveryUnknown, Diagnostics: []string{}}
-	refuse := func(err error) (Bundle, error) {
+	err := certify(ctx, a, result, &b)
+	var r *refusal
+	if errors.As(err, &r) {
 		b.Status = StatusRejected
-		return b, err
 	}
+	return b, err
+}
+
+// refusal marks an error that refuses the saved claims; Certify reports it as
+// REJECTED. Other errors, such as a timeout, leave the status that certify had
+// set: FOUND stays when only a later recovery check stops.
+type refusal struct{ err error }
+
+func (r *refusal) Error() string { return r.err.Error() }
+func (r *refusal) Unwrap() error { return r.err }
+
+func refuse(err error) error { return &refusal{err: err} }
+
+// certify fills b step by step and sets each status only after the checks it
+// depends on pass.
+func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error {
 	meets := func(state automaton.State) bool {
 		for bit, value := range a.goal {
 			if state[bit.Cell*a.system.bits+bit.Index] != value {
@@ -98,28 +115,29 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 	if result.Forward == nil {
 		if !result.ForwardComplete {
 			b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
-			return b, nil
+			return nil
 		}
 		if err := result.checkLedger(planning.DirectionForward, result.ForwardLimit, false); err != nil {
 			return refuse(err)
 		}
-		b.Status = StatusNoPathWithinBound
 		if !result.Deterministic {
+			b.Status = StatusNoPathWithinBound
 			b.Complete = result.Complete
-			return b, nil
+			return nil
 		}
 		hit, closed, err := a.system.walk(ctx, a.start, meets, limit)
 		switch {
 		case err != nil:
-			b.Status = StatusInconclusive
-			return b, err
+			return err
 		case hit >= 0 && hit <= result.ForwardLimit:
 			return refuse(errors.New("false forward exhaustion"))
 		case closed:
 			b.Status = StatusNoPathInModel
+		default:
+			b.Status = StatusNoPathWithinBound
 		}
 		b.Complete = result.Complete
-		return b, nil
+		return nil
 	}
 	forward, err := a.decodeTrace(*result.Forward)
 	if err != nil {
@@ -138,7 +156,7 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 	if result.Deterministic {
 		hit, _, err := a.system.walk(ctx, a.start, meets, len(forward.Choices))
 		if err != nil {
-			return b, err
+			return err
 		}
 		if hit != len(forward.Choices) {
 			return refuse(errors.New("false shortest forward claim"))
@@ -171,7 +189,7 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 		if result.Deterministic {
 			hit, _, err := a.system.walk(ctx, endpoint, reached, cost)
 			if err != nil {
-				return b, err
+				return err
 			}
 			if hit != cost {
 				return refuse(errors.New("false shortest return claim"))
@@ -190,7 +208,7 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 		hit, closed, err := a.system.walk(ctx, endpoint, reached, limit)
 		switch {
 		case err != nil:
-			return b, err
+			return err
 		case hit >= 0 && hit <= result.ReturnLimit:
 			return refuse(errors.New("false return exhaustion"))
 		case hit >= 0:
@@ -205,7 +223,7 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 	if !b.Complete {
 		b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
 	}
-	return b, nil
+	return nil
 }
 
 // checkLedger requires the recorded queries of one direction to support a claim:

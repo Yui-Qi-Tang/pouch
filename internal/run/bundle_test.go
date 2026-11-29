@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,17 +35,17 @@ func simpleInput(t *testing.T, reversible bool, returnLimit int) Inputs {
 	return Inputs{Authority: a, AuthorityRaw: raw, Content: map[string][]byte{"source:1": []byte("rule")}, Sources: SourceManifest{SchemaVersion: "pouch-sources/v1", AuthoritySHA256: validation.Digest(raw), RequestID: "q", Sources: []Source{{ID: "source:1", File: "source.txt", SHA256: c.SourceBinding["source:1"]}}}}
 }
 func noReturnResult() planning.Result {
-	return planning.Result{ForwardComplete: true, Complete: true, Forward: []planning.Path{{ID: "p000000", Trace: validation.Trace{States: []validation.State{{"x": "0"}, {"x": "1"}}, Actions: []string{"go"}, ClaimShortest: true}, ReturnIndex: 0}}, Returns: []planning.Return{{Endpoint: validation.State{"x": "1"}, Status: "NO_RETURN_WITHIN_BOUND", CompleteWithinBound: true}}}
+	return planning.Result{ForwardComplete: true, Complete: true, Forward: []planning.Path{{ID: "p000000", Trace: validation.Trace{States: []validation.State{{"x": "0"}, {"x": "1"}}, Actions: []string{"go"}, ClaimShortest: true}, ReturnIndex: 0}}, Returns: []planning.Return{{Endpoint: validation.State{"x": "1"}, Status: planning.ReturnNoneWithinBound, CompleteWithinBound: true}}}
 }
 func TestNoReturnNeedsFullOriginalClosure(t *testing.T) {
 	in := simpleInput(t, true, 0)
 	b, e := Certify(t.Context(), in, noReturnResult(), t.TempDir())
-	if e != nil || b.Complete || b.Paths[0].Receipt != nil || b.Paths[0].RecoveryStatus != "UNKNOWN" || b.Paths[0].Reason != "RETURN_EXISTS_BEYOND_SEARCH_BOUND" {
+	if e != nil || b.Complete || b.Paths[0].Receipt != nil || b.Paths[0].RecoveryStatus != RecoveryUnknown || b.Paths[0].Reason != ReasonReturnExistsBeyondSearchBound {
 		t.Fatalf("%+v %v", b, e)
 	}
 	in = simpleInput(t, false, 0)
 	b, e = Certify(t.Context(), in, noReturnResult(), t.TempDir())
-	if e != nil || !b.Complete || b.Paths[0].Receipt == nil || b.Paths[0].RecoveryStatus != "NO_RETURN_IN_MODEL" {
+	if e != nil || !b.Complete || b.Paths[0].Receipt == nil || b.Paths[0].RecoveryStatus != RecoveryNoReturnInModel {
 		t.Fatalf("%+v %v", b, e)
 	}
 }
@@ -53,10 +54,107 @@ func TestMissingPathIsRejectedDespiteExhaustion(t *testing.T) {
 	r := noReturnResult()
 	r.Forward = nil
 	b, e := Certify(t.Context(), in, r, t.TempDir())
-	if e == nil || b.Status != "REJECTED" || b.SetCheck.Missing != 1 {
+	if e == nil || b.Status != StatusRejected || b.SetCheck.Missing != 1 {
 		t.Fatalf("%+v %v", b, e)
 	}
 }
+
+// returnResult is a complete search over simpleInput(t, true, 1): one forward
+// path and its shortest return.
+func returnResult() planning.Result {
+	r := noReturnResult()
+	r.Returns[0].Status = planning.ReturnFound
+	r.Returns[0].Trace = &validation.Trace{States: []validation.State{{"x": "1"}, {"x": "0"}}, Actions: []string{"back"}, ClaimShortest: true}
+	return r
+}
+
+// branchInput has a one-step path a and a two-step path b,c to the goal.
+func branchInput(t *testing.T) Inputs {
+	t.Helper()
+	s0, s1, s2 := validation.State{"x": "0"}, validation.State{"x": "1"}, validation.State{"x": "2"}
+	actions := []validation.Action{{ID: "a", Guard: s0, Effect: s1, Frame: []string{}}, {ID: "b", Guard: s0, Effect: s2, Frame: []string{}}, {ID: "c", Guard: s2, Effect: s1, Frame: []string{}}}
+	c := validation.Contract{SchemaVersion: validation.Version, RequestID: "q", SourceBinding: map[string]string{"source:1": validation.Digest([]byte("rule"))}, Assumptions: map[string]string{}, Model: validation.Model{Fields: map[string][]string{"x": {"0", "1", "2"}}, Forbidden: []validation.State{}, Actions: actions}, Start: s0, Goal: s1, Baseline: s0, ForwardLimit: 2, ReturnLimit: 0}
+	raw, e := json.Marshal(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := validation.NewAuthority(raw, validation.Digest(raw))
+	if e != nil {
+		t.Fatal(e)
+	}
+	return Inputs{Authority: a, AuthorityRaw: raw, Content: map[string][]byte{"source:1": []byte("rule")}, Sources: SourceManifest{SchemaVersion: "pouch-sources/v1", AuthoritySHA256: validation.Digest(raw), RequestID: "q", Sources: []Source{{ID: "source:1", File: "source.txt", SHA256: c.SourceBinding["source:1"]}}}}
+}
+
+func TestCertifyRejectsFalseClaims(t *testing.T) {
+	if b, e := Certify(t.Context(), simpleInput(t, true, 1), returnResult(), t.TempDir()); e != nil || b.Status != StatusFound || !b.Complete {
+		t.Fatalf("honest result: %+v %v", b, e)
+	}
+	branch := func() planning.Result {
+		paths := []planning.Path{
+			{ID: "p000000", Trace: validation.Trace{States: []validation.State{{"x": "0"}, {"x": "1"}}, Actions: []string{"a"}, ClaimShortest: true}, ReturnIndex: 0},
+			{ID: "p000001", Trace: validation.Trace{States: []validation.State{{"x": "0"}, {"x": "2"}, {"x": "1"}}, Actions: []string{"b", "c"}}, ReturnIndex: 0},
+		}
+		return planning.Result{ForwardComplete: true, Complete: true, Forward: paths, Returns: []planning.Return{{Endpoint: validation.State{"x": "1"}, Status: planning.ReturnNoneWithinBound, CompleteWithinBound: true}}}
+	}
+	// want is the error text; empty means a validation.Rejection.
+	cases := map[string]struct {
+		in   Inputs
+		r    func() planning.Result
+		want string
+	}{
+		"duplicate path": {simpleInput(t, true, 1), func() planning.Result {
+			// An unfinished search, so the set comparison does not refuse it first.
+			r := returnResult()
+			r.ForwardComplete, r.Complete = false, false
+			r.Forward = append(r.Forward, r.Forward[0])
+			r.Forward[1].ID = "p000001"
+			return r
+		}, "duplicate or extra forward path"},
+		"invalid forward trace": {simpleInput(t, true, 1), func() planning.Result {
+			r := returnResult()
+			r.Forward[0].Trace.Actions = []string{"back"}
+			return r
+		}, ""},
+		"false shortest forward": {branchInput(t), func() planning.Result {
+			r := branch()
+			r.Forward[1].Trace.ClaimShortest = true
+			return r
+		}, "false shortest forward claim"},
+		"return endpoint": {simpleInput(t, true, 1), func() planning.Result {
+			r := returnResult()
+			r.Returns[0].Endpoint = validation.State{"x": "0"}
+			return r
+		}, "return endpoint mismatch"},
+		"return witness": {simpleInput(t, true, 1), func() planning.Result {
+			r := returnResult()
+			r.Returns[0].Trace = nil
+			return r
+		}, "return witness missing"},
+		"bounded exhaustion": {simpleInput(t, false, 0), func() planning.Result {
+			r := noReturnResult()
+			r.Returns[0].CompleteWithinBound = false
+			return r
+		}, "bounded return exhaustion missing"},
+		"invalid return trace": {simpleInput(t, true, 1), func() planning.Result {
+			r := returnResult()
+			r.Returns[0].Trace.Actions = []string{"go"}
+			return r
+		}, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			b, e := Certify(t.Context(), tc.in, tc.r(), t.TempDir())
+			if e == nil || b.Status != StatusRejected {
+				t.Fatalf("accepted: %+v %v", b, e)
+			}
+			var rejection *validation.Rejection
+			if tc.want == "" && !errors.As(e, &rejection) || tc.want != "" && e.Error() != tc.want {
+				t.Fatalf("error %q, want %q", e, tc.want)
+			}
+		})
+	}
+}
+
 func TestPartialSearchPreservesVerifiedForward(t *testing.T) {
 	in := simpleInput(t, true, 1)
 	r := noReturnResult()
@@ -124,17 +222,17 @@ func firstChainStep(in Inputs) planning.Result {
 		end[field] = value
 	}
 	end["f0"] = "1"
-	return planning.Result{ForwardComplete: true, Complete: true, Forward: []planning.Path{{ID: "p000000", Trace: validation.Trace{States: []validation.State{c.Start, end}, Actions: []string{"f0-0"}, ClaimShortest: true}, ReturnIndex: 0}}, Returns: []planning.Return{{Endpoint: end, Status: "NO_RETURN_WITHIN_BOUND", CompleteWithinBound: true}}}
+	return planning.Result{ForwardComplete: true, Complete: true, Forward: []planning.Path{{ID: "p000000", Trace: validation.Trace{States: []validation.State{c.Start, end}, Actions: []string{"f0-0"}, ClaimShortest: true}, ReturnIndex: 0}}, Returns: []planning.Return{{Endpoint: end, Status: planning.ReturnNoneWithinBound, CompleteWithinBound: true}}}
 }
 
 func TestStateBudgetLeavesPathsIncomplete(t *testing.T) {
 	in := chainInput(t, "", 1, 256, 256, 2)
 	b, e := Certify(t.Context(), in, firstChainStep(in), t.TempDir())
-	if e != nil || b.Status != "FOUND" || b.Complete || len(b.Paths) != 1 {
+	if e != nil || b.Status != StatusFound || b.Complete || len(b.Paths) != 1 {
 		t.Fatalf("%+v %v", b, e)
 	}
 	path := b.Paths[0]
-	if !path.ForwardVerified || path.RecoveryStatus != "UNKNOWN" || path.Reason != "STATE_BUDGET_EXHAUSTED" || path.Receipt != nil || path.PackageFile != "" || path.ClosureFile != "" {
+	if !path.ForwardVerified || path.RecoveryStatus != RecoveryUnknown || path.Reason != ReasonStateBudgetExhausted || path.Receipt != nil || path.PackageFile != "" || path.ClosureFile != "" {
 		t.Fatalf("%+v", path)
 	}
 	if !slices.Contains(b.Diagnostics, "REFERENCE_REACHABILITY_INCOMPLETE") {
@@ -146,7 +244,7 @@ func TestStateBudgetIsNotAbsence(t *testing.T) {
 	in := chainInput(t, "", 0, 256, 256, 2)
 	dir := t.TempDir()
 	b, e := Certify(t.Context(), in, planning.Result{ForwardComplete: true, Complete: true}, dir)
-	if e != nil || b.Status != "INCONCLUSIVE" || b.Complete || !b.SetCheck.Complete {
+	if e != nil || b.Status != StatusInconclusive || b.Complete || !b.SetCheck.Complete {
 		t.Fatalf("%+v %v", b, e)
 	}
 	if _, e = os.Stat(filepath.Join(dir, "forward-closure.json")); !os.IsNotExist(e) {
@@ -157,11 +255,11 @@ func TestStateBudgetIsNotAbsence(t *testing.T) {
 func TestOversizedPackageIsNotARejection(t *testing.T) {
 	in := chainInput(t, strings.Repeat("p", 200), 1, 256, 8)
 	b, e := Certify(t.Context(), in, firstChainStep(in), t.TempDir())
-	if e != nil || b.Status != "FOUND" || b.Complete {
+	if e != nil || b.Status != StatusFound || b.Complete {
 		t.Fatalf("%v %v %v", b.Status, b.Complete, e)
 	}
 	path := b.Paths[0]
-	if path.RecoveryStatus != "UNKNOWN" || path.Reason != "PACKAGE_SIZE_LIMIT" || path.Return != nil || path.Receipt != nil || path.PackageFile != "" {
+	if path.RecoveryStatus != RecoveryUnknown || path.Reason != ReasonPackageSizeLimit || path.Return != nil || path.Receipt != nil || path.PackageFile != "" {
 		t.Fatalf("%+v", path)
 	}
 }
@@ -190,7 +288,7 @@ func TestInterruptionIsNotARejection(t *testing.T) {
 			}
 			return
 		}
-		if b.Status == "REJECTED" {
+		if b.Status == StatusRejected {
 			t.Fatalf("checks %d: %v was reported as rejected", checks, e)
 		}
 	}
@@ -355,7 +453,7 @@ func TestReferenceSetFollowsMaxPaths(t *testing.T) {
 		if b.SetCheck.Complete != tc.complete || b.SetCheck.ReferencePaths != tc.reference {
 			t.Fatalf("max paths %d: %+v", tc.maxPaths, b.SetCheck)
 		}
-		if tc.complete && (b.SetCheck.Missing != 13700 || b.Status != "REJECTED") {
+		if tc.complete && (b.SetCheck.Missing != 13700 || b.Status != StatusRejected) {
 			t.Fatalf("max paths %d: %s %+v", tc.maxPaths, b.Status, b.SetCheck)
 		}
 	}

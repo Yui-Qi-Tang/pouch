@@ -95,6 +95,37 @@ type Bundle struct {
 func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir string) (Bundle, error) {
 	c := in.Authority.Contract()
 	b := Bundle{SchemaVersion: "pouch-bundle/v1", ProjectVersion: "0.1.0-dev", RequestID: c.RequestID, AuthoritySHA256: validation.Digest(in.AuthorityRaw), Status: StatusInconclusive, ConclusionKind: "model_conditional_conclusion", Contract: c, Sources: in.Sources, Search: result, Paths: []PathResult{}, Diagnostics: []string{}, EvidenceScope: "selected source records; graph topology not supplied"}
+	err := certify(ctx, in, result, outputDir, &b)
+	var r *refusal
+	if errors.As(err, &r) {
+		b.Status = StatusRejected
+	}
+	return b, err
+}
+
+// refusal marks an error that refuses the saved claims; Certify reports it as
+// REJECTED. Other errors, such as a timeout or budget, leave the status that
+// certify had set.
+type refusal struct{ err error }
+
+func (r *refusal) Error() string { return r.err.Error() }
+func (r *refusal) Unwrap() error { return r.err }
+
+func refuse(err error) error { return &refusal{err: err} }
+
+// refuseRejection refuses a validation.Rejection and passes other errors through.
+func refuseRejection(err error) error {
+	var rejection *validation.Rejection
+	if errors.As(err, &rejection) {
+		return refuse(err)
+	}
+	return err
+}
+
+// certify fills b step by step. It sets FOUND or a no-path status only after
+// the checks they depend on pass.
+func certify(ctx context.Context, in Inputs, result planning.Result, outputDir string, b *Bundle) error {
+	c := in.Authority.Contract()
 	traces := make([]validation.Trace, len(result.Forward))
 	for i, p := range result.Forward {
 		traces[i] = p.Trace
@@ -107,13 +138,11 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		b.Diagnostics = append(b.Diagnostics, "REFERENCE_SET_INCOMPLETE")
 	}
 	if result.ForwardComplete && check.Complete && !check.Matches {
-		b.Status = StatusRejected
 		b.Diagnostics = append(b.Diagnostics, "PATH_SET_MISMATCH")
-		return b, errors.New("search path set mismatch")
+		return refuse(errors.New("search path set mismatch"))
 	}
 	if check.Duplicates > 0 || check.Extra > 0 {
-		b.Status = StatusRejected
-		return b, errors.New("duplicate or extra forward path")
+		return refuse(errors.New("duplicate or extra forward path"))
 	}
 	complete := result.Complete && check.Complete && check.Matches && setErr == nil
 	cache := map[string]validation.Reachability{}
@@ -122,7 +151,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 	if reachErr != nil {
 		b.Diagnostics = append(b.Diagnostics, "REFERENCE_REACHABILITY_INCOMPLETE")
 		if !errors.Is(reachErr, validation.ErrStateBudget) {
-			return b, reachErr
+			return reachErr
 		}
 		complete = false
 	}
@@ -130,12 +159,10 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		pr := PathResult{ID: path.ID, RecoveryStatus: RecoveryUnknown}
 		end, err := in.Authority.ReplayForward(ctx, path.Trace)
 		if err != nil {
-			markRejection(&b, err)
-			return b, err
+			return refuseRejection(err)
 		}
 		if reachErr == nil && path.Trace.ClaimShortest && forwardReach.Shortest != len(path.Trace.Actions) {
-			b.Status = StatusRejected
-			return b, errors.New("false shortest forward claim")
+			return refuse(errors.New("false shortest forward claim"))
 		}
 		pr.ForwardVerified = true
 		if reachErr != nil {
@@ -151,7 +178,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		if !ok {
 			closure, err = in.Authority.Reachable(ctx, end, c.Baseline)
 			if err != nil {
-				return b, err
+				return err
 			}
 			if closure.Witness != nil {
 				closure.States = nil // Only a no-return certificate reads the states.
@@ -162,14 +189,12 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		if path.ReturnIndex >= 0 && path.ReturnIndex < len(result.Returns) {
 			ret := result.Returns[path.ReturnIndex]
 			if !maps.Equal(ret.Endpoint, end) {
-				b.Status = StatusRejected
-				return b, errors.New("return endpoint mismatch")
+				return refuse(errors.New("return endpoint mismatch"))
 			}
 			switch ret.Status {
 			case planning.ReturnFound:
 				if ret.Trace == nil {
-					b.Status = StatusRejected
-					return b, errors.New("return witness missing")
+					return refuse(errors.New("return witness missing"))
 				}
 				pkg.ReturnKind = validation.ReturnKindReturn
 				pkg.Return = ret.Trace
@@ -177,8 +202,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 				pr.RecoveryStatus = RecoveryReturnVerified
 			case planning.ReturnNoneWithinBound:
 				if !ret.CompleteWithinBound {
-					b.Status = StatusRejected
-					return b, errors.New("bounded return exhaustion missing")
+					return refuse(errors.New("bounded return exhaustion missing"))
 				}
 				if closure.Witness == nil {
 					pkg.ReturnKind = validation.ReturnKindNoReturn
@@ -186,7 +210,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 					pr.RecoveryStatus = RecoveryNoReturnInModel
 					pr.ClosureFile = "closures/" + path.ID + ".json"
 					if err := writeJSON(outputDir, pr.ClosureFile, closure); err != nil {
-						return b, err
+						return err
 					}
 				} else {
 					pr.Reason = ReasonReturnExistsBeyondSearchBound
@@ -200,7 +224,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		if pkg.ReturnKind != "" {
 			raw, err := json.MarshalIndent(pkg, "", "  ")
 			if err != nil {
-				return b, err
+				return err
 			}
 			raw = append(raw, '\n')
 			if len(raw) > validation.MaxBytes {
@@ -211,12 +235,11 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 			}
 			receipt, err := session.Validate(ctx, c.RequestID, raw)
 			if err != nil {
-				markRejection(&b, err)
-				return b, err
+				return refuseRejection(err)
 			}
 			pr.PackageFile = "packages/" + path.ID + ".json"
 			if err = writeBytes(outputDir, pr.PackageFile, raw); err != nil {
-				return b, err
+				return err
 			}
 			pr.Receipt = &receipt
 		} else {
@@ -231,7 +254,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		if forwardReach.Witness == nil {
 			b.Status = StatusNoPathInModel
 			if err := writeJSON(outputDir, "forward-closure.json", forwardReach); err != nil {
-				return b, err
+				return err
 			}
 		} else {
 			b.Status = StatusNoPathWithinBound
@@ -240,15 +263,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 	if !complete {
 		b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
 	}
-	return b, nil
-}
-
-// markRejection keeps a timeout or budget error inconclusive.
-func markRejection(b *Bundle, err error) {
-	var rejection *validation.Rejection
-	if errors.As(err, &rejection) {
-		b.Status = StatusRejected
-	}
+	return nil
 }
 
 func writeJSON(root, name string, value any) error {

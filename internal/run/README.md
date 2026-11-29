@@ -80,13 +80,16 @@ is generated explicitly with unknown topology.
 | `NO_PATH_WITHIN_BOUND` | Independent bounded set comparison confirms no submitted forward paths, and original-rule full reachability finished and finds a route outside the bound. |
 | `NO_PATH_IN_MODEL` | Bounded enumeration/set comparison and full original-rule reachable closure establish no forward goal in this finite model. Not real-world impossibility. |
 | `INCONCLUSIVE` | Initial outcome, or an interruption or exhausted budget that prevents a stronger conclusion. Timeouts and resource limits stay here; they are not `REJECTED`. |
-| `REJECTED` | Detected invalid path, binding, shortest claim, duplicate/extra path, or a claimed complete set that disagrees with the reference. |
+| `REJECTED` | Detected invalid forward or return path, binding, shortest claim, duplicate/extra path, a claimed complete set that disagrees with the reference, or a return entry that does not fit its path: an endpoint that differs from the path's endpoint, `RETURN_FOUND` without a trace, or `NO_RETURN_WITHIN_BOUND` without bounded exhaustion. |
 
 Examples: `Search.Status=INCONCLUSIVE` and `Bundle.Status=FOUND` can coexist if
 some forward paths survive but later work failed. `Bundle.Complete=false` keeps
 that result incomplete. `Search.Status=NO_PATH_WITHIN_BOUND` can become bundle
 `NO_PATH_IN_MODEL` only through the separate original-rule closure check. If
 that check stops at the reached-state budget, the bundle stays `INCONCLUSIVE`.
+That closure is saved as `forward-closure.json`. If the file cannot be written,
+`Certify` returns the write error and the status stays `NO_PATH_IN_MODEL`
+without the file, and `pouch solve` exits 2.
 Always consume `(Bundle, error)` together; an error can leave intermediate
 fields populated without a final receipt.
 
