@@ -185,7 +185,7 @@ func verifyAutomaton(ctx context.Context, args []string, out, errout io.Writer) 
 		fmt.Fprintln(errout, e)
 		return 2
 	}
-	saved, e := read(*file, 64<<20)
+	saved, e := read(*file, automata.MaxBundleBytes)
 	if e != nil {
 		fmt.Fprintln(errout, e)
 		return 2

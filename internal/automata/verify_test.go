@@ -158,6 +158,9 @@ func TestVerifyRejectsTamperedBundles(t *testing.T) {
 	}
 	for name, changed := range map[string][]byte{
 		"unknown field": bytes.Replace(raw, []byte(`"status"`), []byte(`"extra": 1, "status"`), 1),
+		// The genuine value comes last, which encoding/json alone would keep.
+		"duplicate key": bytes.Replace(raw, []byte(`"status"`), []byte(`"status": "NO_PATH_IN_MODEL", "status"`), 1),
+		"case alias":    bytes.Replace(raw, []byte(`"status"`), []byte(`"Status": "NO_PATH_IN_MODEL", "status"`), 1),
 		"trailing":      append(bytes.Clone(raw), []byte("{}")...),
 		"not json":      []byte("<html>"),
 	} {

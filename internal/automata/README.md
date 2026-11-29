@@ -190,7 +190,10 @@ pouch automaton-verify --authority authority.json --authority-sha256 "$AUTHORITY
 The command recomputes the certification of a saved bundle from the caller's
 authority and digest, and accepts it only if every conclusion matches: status,
 completeness, recovery, reason, display and diagnostics. It also rejects a bundle
-bound to another authority, request or search limit. Exit code 0 means the saved
+bound to another authority, request or search limit. A bundle over 64 MiB, or
+with a duplicate or case-aliased key, an unknown field or a trailing value, is
+rejected with `BUNDLE_SCHEMA`, so the bytes it accepts read the same to any JSON
+parser. Exit code 0 means the saved
 claims hold, 1 a rejected authority or bundle, and 2 a usage or I/O error. A bundle
 whose recovery is `UNKNOWN` can still pass: the receipt then reports that result.
 

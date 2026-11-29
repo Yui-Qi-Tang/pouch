@@ -32,6 +32,7 @@ package defines no wire format.
 | `candidate` inputs | 4 MiB, depth 32, exact keys, object root, no null; `Decode` |
 | `run` source manifests | 4 MiB, depth 32, folded keys, nulls allowed; `Decode` |
 | `projection` graphs and sidecars | 4 MiB, depth 32, folded keys, object root, nulls allowed; `Check` |
+| `automata.Verify` saved bundles | 64 MiB, depth 32, folded keys, object root, nulls allowed; `Check` before its own decoding |
 
 The AHE adapter and its CLI configuration keep their own decoders until the
 Pouch–AHE contract is settled.

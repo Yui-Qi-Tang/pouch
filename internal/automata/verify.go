@@ -8,11 +8,20 @@ import (
 	"io"
 
 	"github.com/Yui-Qi-Tang/calx/automaton"
+	"github.com/Yui-Qi-Tang/pouch/internal/strictjson"
 	"github.com/Yui-Qi-Tang/pouch/internal/validation"
 )
 
 // ReceiptVersion identifies the verification receipt schema.
 const ReceiptVersion = "pouch-automaton-receipt/v1"
+
+// MaxBundleBytes is the largest bundle Verify accepts.
+const MaxBundleBytes = 64 << 20
+
+// bundleRules reject a duplicate or case-aliased key, which encoding/json would
+// resolve silently, so the verified bundle reads the same to every parser. A
+// bundle has no map fields, so every key names a struct field.
+var bundleRules = strictjson.Rules{MaxBytes: MaxBundleBytes, MaxDepth: 32, FoldKeys: true, ObjectRoot: true, AllowNull: func(string) bool { return true }}
 
 // Receipt is a conditional model conclusion. It never authorizes admission or
 // execution, and it does not recheck the saved CNF, assignments or proofs.
@@ -37,6 +46,9 @@ type Receipt struct {
 // unless every conclusion matches. expected is the caller's authority digest, so
 // a bundle cannot choose what it is checked against.
 func Verify(ctx context.Context, a *Authority, expected, requestID string, raw []byte) (Receipt, error) {
+	if err := strictjson.Check(raw, bundleRules); err != nil {
+		return Receipt{}, reject("BUNDLE_SCHEMA")
+	}
 	var saved Bundle
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
