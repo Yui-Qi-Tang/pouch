@@ -16,7 +16,9 @@ type Trace struct {
 	Choices []string `json:"choices"`
 }
 
-// Options caps work without changing the declared query. Zero selects a default.
+// Options caps work without changing the declared query. Search takes them as
+// Option values; Result.Options records the effective budgets. Zero selects a
+// default; negative values are rejected.
 type Options struct {
 	MaxQueries    int `json:"max_queries"`
 	MaxVariables  int `json:"max_variables"`
@@ -24,6 +26,25 @@ type Options struct {
 	MaxLiterals   int `json:"max_literals"`
 	MaxOrbitSteps int `json:"max_orbit_steps"`
 }
+
+// Option sets one resource budget of Search.
+type Option func(*Options)
+
+// WithMaxQueries caps solver calls across directions; zero selects 10,000.
+func WithMaxQueries(n int) Option { return func(o *Options) { o.MaxQueries = n } }
+
+// WithMaxVariables caps variables per formula; zero selects 100,000.
+func WithMaxVariables(n int) Option { return func(o *Options) { o.MaxVariables = n } }
+
+// WithMaxClauses caps clauses per formula; zero selects 1,000,000.
+func WithMaxClauses(n int) Option { return func(o *Options) { o.MaxClauses = n } }
+
+// WithMaxLiterals caps literals per formula; zero selects 4,000,000.
+func WithMaxLiterals(n int) Option { return func(o *Options) { o.MaxLiterals = n } }
+
+// WithMaxOrbitSteps caps the steps walked to confirm a choice-free run; zero
+// selects 100,000.
+func WithMaxOrbitSteps(n int) Option { return func(o *Options) { o.MaxOrbitSteps = n } }
 
 func (o Options) defaults() (Options, error) {
 	if o.MaxQueries < 0 || o.MaxVariables < 0 || o.MaxClauses < 0 || o.MaxLiterals < 0 || o.MaxOrbitSteps < 0 {
@@ -100,9 +121,9 @@ type Result struct {
 // Search finds the shortest run from the start to the goal, then the shortest run
 // from its endpoint to the baseline. Shortest implies first hit: an earlier hit
 // would be a shorter run. It uses no simulation or recorded answer as input.
-func Search(ctx context.Context, a *Authority, solver planning.Solver, options Options) (Result, error) {
+func Search(ctx context.Context, a *Authority, solver planning.Solver, opts ...Option) (Result, error) {
 	result := Result{SchemaVersion: "pouch-automaton-search/v1", Policy: "shortest-run/" + automaton.Profile, Status: SearchInconclusive, ForwardLimit: a.contract.ForwardLimit, ReturnLimit: a.contract.ReturnLimit, Deterministic: a.system.totalChoices == 0, Queries: []planning.Query{}}
-	if err := search(ctx, a, solver, options, &result); err != nil {
+	if err := search(ctx, a, solver, &result, opts...); err != nil {
 		result.Complete = false
 		result.Status = SearchInconclusive
 		result.Error = err.Error()
@@ -113,16 +134,20 @@ func Search(ctx context.Context, a *Authority, solver planning.Solver, options O
 
 // search fills result step by step and sets the final status only on success.
 // On error, result keeps the evidence gathered so far.
-func search(ctx context.Context, a *Authority, solver planning.Solver, options Options, result *Result) error {
-	opts, err := options.defaults()
+func search(ctx context.Context, a *Authority, solver planning.Solver, result *Result, opts ...Option) error {
+	var requested Options
+	for _, opt := range opts {
+		opt(&requested)
+	}
+	options, err := requested.defaults()
 	if err != nil {
 		return err
 	}
-	result.Options = opts
+	result.Options = options
 	if solver == nil {
 		return errors.New("missing solver")
 	}
-	s := &searcher{ctx: ctx, authority: a, solver: solver, opts: opts, result: result}
+	s := &searcher{ctx: ctx, authority: a, solver: solver, opts: options, result: result}
 	if err := s.forward(); err != nil {
 		return err
 	}

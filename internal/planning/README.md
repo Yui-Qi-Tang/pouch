@@ -12,7 +12,7 @@ success. Check the returned Go error as well as the fields.
 
 ## Inputs and units
 
-`Search(ctx, contract, solver, options)` takes a caller-selected
+`Search(ctx, contract, solver, options...)` takes a caller-selected
 `validation.Contract`; see [its types](../validation/validation.go).
 
 | Contract field | Meaning and allowed values |
@@ -32,14 +32,16 @@ One action costs one model step. A trace with `n` actions has `n+1` complete
 states. Neither model steps nor these limits measure elapsed time, physical
 rollback effort, or technical debt.
 
-`Options` are resource budgets, separate from the problem's length bounds:
+`Options` are resource budgets, separate from the problem's length bounds.
+`Search` takes them as `Option` values; `Result.Options` records the effective
+budgets after defaults:
 
-| Field | Unit | Zero selects | Negative |
-|---|---|---:|---|
-| `MaxQueries` | Solver calls across forward and return searches | 10,000 | Rejected |
-| `MaxPaths` | Enumerated forward paths | 1,000 | Rejected |
-| `MaxVariables` | DIMACS variables per formula | 100,000 | Rejected |
-| `MaxClauses` | Clauses per formula | 1,000,000 | Rejected |
+| Field | Option | Unit | Zero selects | Negative |
+|---|---|---|---:|---|
+| `MaxQueries` | `WithMaxQueries` | Solver calls across forward and return searches | 10,000 | Rejected |
+| `MaxPaths` | `WithMaxPaths` | Enumerated forward paths | 1,000 | Rejected |
+| `MaxVariables` | `WithMaxVariables` | DIMACS variables per formula | 100,000 | Rejected |
+| `MaxClauses` | `WithMaxClauses` | Clauses per formula | 1,000,000 | Rejected |
 
 Budget exhaustion returns `ErrQueryLimit`, `ErrPathLimit`, or `ErrEncodingLimit`;
 it never establishes that a path is impossible. At exactly `MaxPaths`, one more

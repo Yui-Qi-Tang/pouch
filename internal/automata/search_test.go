@@ -108,9 +108,9 @@ func exactGoal(state automaton.State) Pattern {
 	return Pattern{Mask: encodeBits(mask), Value: encodeBits(state)}
 }
 
-func certified(t *testing.T, a *Authority, opts Options) (Result, Bundle, error) {
+func certified(t *testing.T, a *Authority, opts ...Option) (Result, Bundle, error) {
 	t.Helper()
-	result, err := Search(context.Background(), a, truthSolver{}, opts)
+	result, err := Search(context.Background(), a, truthSolver{}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestReturnCostMatchesOrbit(t *testing.T) {
 			s.Goal = exactGoal(goal)
 			s.ForwardLimit, s.ReturnLimit = cycle, cycle
 			_, a := prepare(t, s)
-			result, b, err := certified(t, a, Options{})
+			result, b, err := certified(t, a)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +172,7 @@ func TestReturnBeyondBoundIsNotImpossible(t *testing.T) {
 	s := testSpec(Lattice{Rule: "hpp", Width: 2, Height: 2, Walls: []int{}}, start)
 	s.Goal, s.ForwardLimit, s.ReturnLimit = exactGoal(goal), 1, 0
 	_, a := prepare(t, s)
-	result, b, err := certified(t, a, Options{})
+	result, b, err := certified(t, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestIrreversibleRuleProvesNoReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, b, err := certified(t, a, Options{})
+	result, b, err := certified(t, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestUnreachableGoal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, b, err := certified(t, a, Options{})
+	result, b, err := certified(t, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestOrbitLimitLeavesRecoveryUnknown(t *testing.T) {
 	s := testSpec(Lattice{Rule: "hpp", Width: 2, Height: 2, Walls: []int{}}, start)
 	s.Goal, s.ForwardLimit, s.ReturnLimit = exactGoal(goal), 1, 0
 	_, a := prepare(t, s)
-	_, b, err := certified(t, a, Options{MaxOrbitSteps: 1})
+	_, b, err := certified(t, a, WithMaxOrbitSteps(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestChoicesGiveOnlyAWitness(t *testing.T) {
 	s := testSpec(Lattice{Rule: "fhp", Width: 2, Height: 2, Walls: []int{}}, start)
 	s.Goal, s.ForwardLimit, s.ReturnLimit = exactGoal(end), 3, 0
 	_, a := prepare(t, s)
-	result, b, err := certified(t, a, Options{})
+	result, b, err := certified(t, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,15 +266,15 @@ func TestSearchBudgetsAreInconclusive(t *testing.T) {
 	s.Goal, s.ForwardLimit, s.ReturnLimit = exactGoal(goal), 3, 3
 	_, a := prepare(t, s)
 	for name, c := range map[string]struct {
-		opts Options
+		opt  Option
 		want error
 	}{
-		"queries":   {Options{MaxQueries: 1}, planning.ErrQueryLimit},
-		"variables": {Options{MaxVariables: 1}, planning.ErrEncodingLimit},
-		"clauses":   {Options{MaxClauses: 1}, planning.ErrEncodingLimit},
-		"literals":  {Options{MaxLiterals: 1}, planning.ErrEncodingLimit},
+		"queries":   {WithMaxQueries(1), planning.ErrQueryLimit},
+		"variables": {WithMaxVariables(1), planning.ErrEncodingLimit},
+		"clauses":   {WithMaxClauses(1), planning.ErrEncodingLimit},
+		"literals":  {WithMaxLiterals(1), planning.ErrEncodingLimit},
 	} {
-		result, err := Search(context.Background(), a, truthSolver{}, c.opts)
+		result, err := Search(context.Background(), a, truthSolver{}, c.opt)
 		if !errors.Is(err, c.want) || result.Complete || result.Status != SearchInconclusive {
 			t.Fatalf("%s: %+v %v", name, result, err)
 		}
@@ -292,7 +292,7 @@ func TestCertifyRejectsFalseClaims(t *testing.T) {
 	s := testSpec(Lattice{Rule: "hpp", Width: 2, Height: 2, Walls: []int{}}, start)
 	s.Goal, s.ForwardLimit, s.ReturnLimit = exactGoal(goal), 12, 12
 	_, a := prepare(t, s)
-	honest, err := Search(context.Background(), a, truthSolver{}, Options{})
+	honest, err := Search(context.Background(), a, truthSolver{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,13 +326,13 @@ func TestCertifyRejectsFalseClaims(t *testing.T) {
 
 func TestSearchStopsOnSolverFailure(t *testing.T) {
 	_, a := prepare(t, testSpec(Lattice{Rule: "hpp", Width: 2, Height: 2, Walls: []int{}}, make(automaton.State, 16)))
-	result, err := Search(context.Background(), a, failing{}, Options{})
+	result, err := Search(context.Background(), a, failing{})
 	if err == nil || result.Status != SearchInconclusive || len(result.Queries) != 1 || result.Queries[0].Error == "" {
 		t.Fatalf("%+v %v", result, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Search(ctx, a, truthSolver{}, Options{}); !errors.Is(err, context.Canceled) {
+	if _, err := Search(ctx, a, truthSolver{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -399,7 +399,7 @@ func TestSearchWithChoicesMatchesExhaustiveReachability(t *testing.T) {
 		s := testSpec(lattice, start)
 		s.Goal, s.ForwardLimit, s.ReturnLimit = exactGoal(state), 5, 6
 		_, a := prepare(t, s)
-		result, b, err := certified(t, a, Options{})
+		result, b, err := certified(t, a)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -424,4 +424,19 @@ func TestSearchWithChoicesMatchesExhaustiveReachability(t *testing.T) {
 		t.Fatalf("checked %d, returned %d, no return %d", checked, returned, missing)
 	}
 	t.Logf("checked %d: %d returns, %d with no return within the limit", checked, returned, missing)
+}
+
+func TestSearchOptions(t *testing.T) {
+	a, _ := deterministicCase(t)
+	r, err := Search(t.Context(), a, truthSolver{}, WithMaxQueries(50), WithMaxOrbitSteps(20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Options{MaxQueries: 50, MaxVariables: 100000, MaxClauses: 1000000, MaxLiterals: 4000000, MaxOrbitSteps: 20}); r.Options != want {
+		t.Fatalf("effective options %+v, want %+v", r.Options, want)
+	}
+	r, err = Search(t.Context(), a, truthSolver{}, WithMaxLiterals(-1))
+	if err == nil || r.Status != SearchInconclusive || r.Error != "negative search budget" || len(r.Queries) != 0 {
+		t.Fatalf("negative budget: %+v %v", r, err)
+	}
 }

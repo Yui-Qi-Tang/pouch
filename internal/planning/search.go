@@ -79,7 +79,8 @@ type Solver interface {
 }
 
 // Options caps work without changing the declared query or claiming exhaustion.
-// Zero selects conservative defaults; negative values are rejected.
+// Search takes them as Option values; Result.Options records the effective
+// budgets. Zero selects conservative defaults; negative values are rejected.
 type Options struct {
 	// Solver calls across directions; zero selects 10,000.
 	MaxQueries int `json:"max_queries"`
@@ -90,6 +91,21 @@ type Options struct {
 	// Clauses per CNF; zero selects 1,000,000.
 	MaxClauses int `json:"max_clauses"`
 }
+
+// Option sets one resource budget of Search.
+type Option func(*Options)
+
+// WithMaxQueries caps solver calls across directions; zero selects 10,000.
+func WithMaxQueries(n int) Option { return func(o *Options) { o.MaxQueries = n } }
+
+// WithMaxPaths caps enumerated forward paths; zero selects 1,000.
+func WithMaxPaths(n int) Option { return func(o *Options) { o.MaxPaths = n } }
+
+// WithMaxVariables caps variables per CNF; zero selects 100,000.
+func WithMaxVariables(n int) Option { return func(o *Options) { o.MaxVariables = n } }
+
+// WithMaxClauses caps clauses per CNF; zero selects 1,000,000.
+func WithMaxClauses(n int) Option { return func(o *Options) { o.MaxClauses = n } }
 
 func (o Options) defaults() (Options, error) {
 	if o.MaxQueries < 0 || o.MaxPaths < 0 || o.MaxVariables < 0 || o.MaxClauses < 0 {
@@ -183,9 +199,10 @@ type Result struct {
 // Search enumerates all simple first-hit forward paths within the declared bound,
 // then seeks one shortest return for every distinct complete endpoint. It uses no
 // direct evaluator, expected path collection or historical answer as search input.
-func Search(ctx context.Context, c validation.Contract, solver Solver, options Options) (Result, error) {
+// On error, the result is INCONCLUSIVE and keeps the evidence gathered so far.
+func Search(ctx context.Context, c validation.Contract, solver Solver, opts ...Option) (Result, error) {
 	result := Result{SchemaVersion: "pouch-search/v1", Policy: "simple-first-hit/action-sequence", Status: SearchInconclusive, ForwardLimit: c.ForwardLimit, ReturnLimit: c.ReturnLimit, Forward: []Path{}, Returns: []Return{}, Queries: []Query{}}
-	if err := search(ctx, c, solver, options, &result); err != nil {
+	if err := search(ctx, c, solver, &result, opts...); err != nil {
 		result.Complete = false
 		result.Status = SearchInconclusive
 		result.Error = err.Error()
@@ -196,12 +213,16 @@ func Search(ctx context.Context, c validation.Contract, solver Solver, options O
 
 // search fills result step by step and sets the final status only on success.
 // On error, result keeps the evidence gathered so far.
-func search(ctx context.Context, c validation.Contract, solver Solver, options Options, result *Result) error {
-	opts, err := options.defaults()
+func search(ctx context.Context, c validation.Contract, solver Solver, result *Result, opts ...Option) error {
+	var requested Options
+	for _, opt := range opts {
+		opt(&requested)
+	}
+	options, err := requested.defaults()
 	if err != nil {
 		return err
 	}
-	result.Options = opts
+	result.Options = options
 	if solver == nil {
 		return fmt.Errorf("missing solver")
 	}
@@ -210,7 +231,7 @@ func search(ctx context.Context, c validation.Contract, solver Solver, options O
 		return err
 	}
 	result.Matrix = matrix
-	s := &searcher{ctx: ctx, solver: solver, model: finiteModel(c.Model), opts: opts, result: result}
+	s := &searcher{ctx: ctx, solver: solver, model: finiteModel(c.Model), opts: options, result: result}
 	if err := s.forward(c); err != nil {
 		return err
 	}

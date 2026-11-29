@@ -92,7 +92,7 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 		fmt.Fprintln(errout, e)
 		return 2
 	}
-	if e = os.Mkdir(*dir, 0755); e != nil {
+	if e := os.Mkdir(*dir, 0755); e != nil {
 		fmt.Fprintln(errout, "output directory must be new:", e)
 		return 2
 	}
@@ -106,7 +106,8 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 		fmt.Fprintln(errout, e)
 		return 2
 	}
-	result, searchErr := automata.Search(ctx, a, runner, automata.Options{MaxQueries: *maxQueries, MaxVariables: *maxVariables, MaxClauses: *maxClauses, MaxLiterals: *maxLiterals, MaxOrbitSteps: *maxOrbitSteps})
+	// Errors are checked at the end, after the partial evidence is saved and sealed.
+	result, searchErr := automata.Search(ctx, a, runner, automata.WithMaxQueries(*maxQueries), automata.WithMaxVariables(*maxVariables), automata.WithMaxClauses(*maxClauses), automata.WithMaxLiterals(*maxLiterals), automata.WithMaxOrbitSteps(*maxOrbitSteps))
 	bundle, certErr := automata.Certify(ctx, a, *hash, in.Sources, result)
 	if *discardSATProof {
 		bundle.Diagnostics = append(bundle.Diagnostics, "SAT_PROOFS_NOT_RETAINED")
@@ -116,20 +117,20 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 		fmt.Fprintln(errout, e)
 		return 2
 	}
-	if e = saveGovernanceFile(*dir, "bundle.json", append(encoded, '\n')); e != nil {
+	if e := saveGovernanceFile(*dir, "bundle.json", append(encoded, '\n')); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
 	var html bytes.Buffer
-	if e = presentation.RenderAutomaton(&html, bundle); e != nil {
+	if e := presentation.RenderAutomaton(&html, bundle); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
-	if e = saveGovernanceFile(*dir, "index.html", html.Bytes()); e != nil {
+	if e := saveGovernanceFile(*dir, "index.html", html.Bytes()); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
-	if e = run.Seal(*dir); e != nil {
+	if e := run.Seal(*dir); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}
@@ -141,7 +142,7 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 		Queries        int                     `json:"queries"`
 		Bundle         string                  `json:"bundle"`
 	}{bundle.Status, bundle.Complete, bundle.RecoveryStatus, bundle.Reason, len(result.Queries), "bundle.json"}
-	if e = output(out, summary); e != nil {
+	if e := output(out, summary); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2
 	}

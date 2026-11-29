@@ -98,7 +98,7 @@ func TestSearchReplaysOriginalRules(t *testing.T) {
 	for _, name := range []string{"synthetic-key-rotation", "django-13344"} {
 		t.Run(name, func(t *testing.T) {
 			c, authority := fixtureContract(t, name)
-			result, err := Search(t.Context(), c, truthSolver{}, Options{})
+			result, err := Search(t.Context(), c, truthSolver{})
 			if err != nil || !result.Complete {
 				t.Fatalf("%v %+v", err, result.Status)
 			}

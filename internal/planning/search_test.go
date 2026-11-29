@@ -92,7 +92,7 @@ func solveTruth(clauses [][]int, values map[int]bool, n int) (map[int]bool, bool
 	return nil, false
 }
 func TestAllSameLengthPathsAndReturn(t *testing.T) {
-	result, err := Search(context.Background(), twoBits(), truthSolver{}, Options{})
+	result, err := Search(context.Background(), twoBits(), truthSolver{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,18 +123,18 @@ func TestAllSameLengthPathsAndReturn(t *testing.T) {
 func TestZeroStepAndExactPathBudget(t *testing.T) {
 	c := twoBits()
 	c.Goal = maps.Clone(c.Start)
-	r, err := Search(context.Background(), c, truthSolver{}, Options{MaxPaths: 1})
+	r, err := Search(context.Background(), c, truthSolver{}, WithMaxPaths(1))
 	if err != nil || !r.Complete || len(r.Forward) != 1 || len(r.Forward[0].Trace.Actions) != 0 {
 		t.Fatalf("zero step: %+v %v", r, err)
 	}
 	if len(r.Returns) != 1 || len(r.Returns[0].Trace.Actions) != 0 {
 		t.Fatal("zero step return")
 	}
-	r, err = Search(context.Background(), twoBits(), truthSolver{}, Options{MaxPaths: 2})
+	r, err = Search(context.Background(), twoBits(), truthSolver{}, WithMaxPaths(2))
 	if err != nil || !r.Complete {
 		t.Fatalf("exact path cap must allow exhaustion: %v", err)
 	}
-	r, err = Search(context.Background(), twoBits(), truthSolver{}, Options{MaxPaths: 1})
+	r, err = Search(context.Background(), twoBits(), truthSolver{}, WithMaxPaths(1))
 	if !errors.Is(err, ErrPathLimit) || r.Complete || len(r.Forward) != 1 || r.Status != SearchInconclusive {
 		t.Fatalf("partial path cap: %+v %v", r, err)
 	}
@@ -142,7 +142,7 @@ func TestZeroStepAndExactPathBudget(t *testing.T) {
 func TestBoundedReturnMissIsNotNoReturn(t *testing.T) {
 	c := twoBits()
 	c.ReturnLimit = 1
-	r, err := Search(context.Background(), c, truthSolver{}, Options{})
+	r, err := Search(context.Background(), c, truthSolver{})
 	if err != nil || !r.Complete {
 		t.Fatal(err)
 	}
@@ -151,13 +151,13 @@ func TestBoundedReturnMissIsNotNoReturn(t *testing.T) {
 	}
 }
 func TestLimitsAndCancellationRemainIncomplete(t *testing.T) {
-	r, err := Search(context.Background(), twoBits(), truthSolver{}, Options{MaxQueries: 1})
+	r, err := Search(context.Background(), twoBits(), truthSolver{}, WithMaxQueries(1))
 	if !errors.Is(err, ErrQueryLimit) || r.Complete || len(r.Queries) != 1 {
 		t.Fatalf("query cap: %+v %v", r, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	r, err = Search(ctx, twoBits(), truthSolver{}, Options{})
+	r, err = Search(ctx, twoBits(), truthSolver{})
 	if !errors.Is(err, context.Canceled) || r.Complete || len(r.Queries) != 0 {
 		t.Fatalf("cancel: %+v %v", r, err)
 	}
@@ -185,7 +185,7 @@ func (s limitedSolver) Solve(ctx context.Context, id string, c sat.CNF) (SolveRe
 func TestSolverLimitKeepsFoundPaths(t *testing.T) {
 	// Horizons 0 and 1 are UNSAT, and horizon 2 yields the first path.
 	remaining := 3
-	r, err := Search(context.Background(), twoBits(), limitedSolver{remaining: &remaining}, Options{})
+	r, err := Search(context.Background(), twoBits(), limitedSolver{remaining: &remaining})
 	if !errors.Is(err, sat.ErrLimit) || r.Status != SearchInconclusive || r.Complete || r.ForwardComplete || len(r.Forward) != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -281,7 +281,7 @@ func TestDistinctActionsWithIdenticalStateTrace(t *testing.T) {
 	c.Goal = validation.State{"x": "1"}
 	c.ForwardLimit = 1
 	c.ReturnLimit = 1
-	r, err := Search(context.Background(), c, truthSolver{}, Options{})
+	r, err := Search(context.Background(), c, truthSolver{})
 	if err != nil || !r.Complete || len(r.Forward) != 2 || len(r.Returns) != 1 {
 		t.Fatalf("action identities collapsed: %+v %v", r, err)
 	}
@@ -303,7 +303,7 @@ func TestSimplePolicyRejectsLegalCycleBeforeGoal(t *testing.T) {
 	c.Goal = validation.State{"x": "2"}
 	c.ForwardLimit = 3
 	c.ReturnLimit = 1
-	r, err := Search(context.Background(), c, truthSolver{}, Options{})
+	r, err := Search(context.Background(), c, truthSolver{})
 	if err != nil || !r.Complete || len(r.Forward) != 1 || !slices.Equal(r.Forward[0].Trace.Actions, []string{"finish"}) {
 		t.Fatalf("cycle escaped simple policy: %+v %v", r, err)
 	}
@@ -401,7 +401,7 @@ func optionContract(count int, fixed []bool) validation.Contract {
 
 func searchedActions(t *testing.T, c validation.Contract) []string {
 	t.Helper()
-	result, err := Search(t.Context(), c, truthSolver{}, Options{})
+	result, err := Search(t.Context(), c, truthSolver{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,5 +473,19 @@ func TestValidatedLimitsCompile(t *testing.T) {
 		if _, err := encode(t.Context(), finiteModel(c.Model), c.Start, c.Goal, 0, nil, opts); !errors.Is(err, finite.ErrInput) {
 			t.Fatalf("got %v, want the encoder to refuse the model", err)
 		}
+	}
+}
+
+func TestSearchOptions(t *testing.T) {
+	r, err := Search(t.Context(), twoBits(), truthSolver{}, WithMaxQueries(50), WithMaxClauses(5000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Options{MaxQueries: 50, MaxPaths: 1000, MaxVariables: 100000, MaxClauses: 5000}); r.Options != want {
+		t.Fatalf("effective options %+v, want %+v", r.Options, want)
+	}
+	r, err = Search(t.Context(), twoBits(), truthSolver{}, WithMaxVariables(-1))
+	if err == nil || r.Status != SearchInconclusive || r.Error != "negative search budget" || len(r.Queries) != 0 {
+		t.Fatalf("negative budget: %+v %v", r, err)
 	}
 }

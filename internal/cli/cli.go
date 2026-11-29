@@ -209,7 +209,8 @@ func solve(ctx context.Context, args []string, out, errout io.Writer) int {
 	}
 	searchCtx, stopSearch := searchContext(ctx, *timeout)
 	defer stopSearch()
-	result, searchErr := planning.Search(searchCtx, in.Authority.Contract(), runner, planning.Options{MaxPaths: *maxPaths, MaxQueries: *maxQueries})
+	// Errors are checked at the end, after the partial evidence is saved and sealed.
+	result, searchErr := planning.Search(searchCtx, in.Authority.Contract(), runner, planning.WithMaxPaths(*maxPaths), planning.WithMaxQueries(*maxQueries))
 	bundle, certErr := run.Certify(ctx, in, result, *dir)
 	bundle.EvidenceMatrix = evidence.EvidenceMatrix
 	bundle.EvidenceScope = evidence.EvidenceScope

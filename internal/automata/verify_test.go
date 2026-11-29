@@ -17,7 +17,7 @@ import (
 // savedBundle runs the whole pipeline and returns the bytes solve-automaton saves.
 func savedBundle(t *testing.T, a *Authority, digest string) []byte {
 	t.Helper()
-	result, err := Search(context.Background(), a, truthSolver{}, Options{})
+	result, err := Search(context.Background(), a, truthSolver{})
 	if err != nil {
 		t.Fatal(err)
 	}

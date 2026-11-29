@@ -34,7 +34,7 @@ func TestPinnedToolsIntegration(t *testing.T) {
 		{ID: "a-off", Guard: validation.State{"a": "1"}, Effect: validation.State{"a": "0"}, Frame: []string{"b"}},
 		{ID: "b-off", Guard: validation.State{"b": "1"}, Effect: validation.State{"b": "0"}, Frame: []string{"a"}},
 	}}, Start: validation.State{"a": "0", "b": "0"}, Goal: validation.State{"a": "1", "b": "1"}, Baseline: validation.State{"a": "0", "b": "0"}, ForwardLimit: 3, ReturnLimit: 2}
-	result, err := planning.Search(context.Background(), c, runner, planning.Options{})
+	result, err := planning.Search(context.Background(), c, runner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestExistingAuthorityFixtures(t *testing.T) {
 			if err := json.Unmarshal(raw, &c); err != nil {
 				t.Fatal(err)
 			}
-			result, err := planning.Search(context.Background(), c, runner, planning.Options{})
+			result, err := planning.Search(context.Background(), c, runner)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,7 +178,7 @@ func TestDiscardSATProofKeepsUNSATProof(t *testing.T) {
 		{ID: "a-off", Guard: validation.State{"a": "1"}, Effect: validation.State{"a": "0"}, Frame: []string{"b"}},
 		{ID: "b-off", Guard: validation.State{"b": "1"}, Effect: validation.State{"b": "0"}, Frame: []string{"a"}},
 	}}, Start: validation.State{"a": "0", "b": "0"}, Goal: validation.State{"a": "1", "b": "1"}, Baseline: validation.State{"a": "0", "b": "0"}, ForwardLimit: 3, ReturnLimit: 2}
-	result, err := planning.Search(context.Background(), c, runner, planning.Options{})
+	result, err := planning.Search(context.Background(), c, runner)
 	if err != nil {
 		t.Fatal(err)
 	}

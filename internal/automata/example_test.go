@@ -39,7 +39,7 @@ func TestDocumentedExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, bundle, err := certified(t, a, Options{})
+	result, bundle, err := certified(t, a)
 	if err != nil {
 		t.Fatal(err)
 	}
