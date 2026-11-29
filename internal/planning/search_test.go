@@ -31,9 +31,9 @@ type truthSolver struct{}
 func (truthSolver) Solve(_ context.Context, _ string, c sat.CNF) (SolveResult, error) {
 	values, ok := solveTruth(c.Clauses, make(map[int]bool), len(c.Variables))
 	if !ok {
-		return SolveResult{Status: "UNSAT", Verified: true}, nil
+		return SolveResult{Status: SolveUNSAT, Verified: true}, nil
 	}
-	return SolveResult{Status: "SAT", Verified: true, Assignment: values}, nil
+	return SolveResult{Status: SolveSAT, Verified: true, Assignment: values}, nil
 }
 func solveTruth(clauses [][]int, values map[int]bool, n int) (map[int]bool, bool) {
 	for {
@@ -111,7 +111,7 @@ func TestAllSameLengthPathsAndReturn(t *testing.T) {
 		t.Fatal(got)
 	}
 	ret := result.Returns[0]
-	if ret.Status != "RETURN_FOUND" || len(ret.Trace.Actions) != 2 || !ret.Trace.ClaimShortest {
+	if ret.Status != ReturnFound || len(ret.Trace.Actions) != 2 || !ret.Trace.ClaimShortest {
 		t.Fatalf("bad return %+v", ret)
 	}
 	for _, q := range result.Queries {
@@ -135,7 +135,7 @@ func TestZeroStepAndExactPathBudget(t *testing.T) {
 		t.Fatalf("exact path cap must allow exhaustion: %v", err)
 	}
 	r, err = Search(context.Background(), twoBits(), truthSolver{}, Options{MaxPaths: 1})
-	if !errors.Is(err, ErrPathLimit) || r.Complete || len(r.Forward) != 1 || r.Status != "INCONCLUSIVE" {
+	if !errors.Is(err, ErrPathLimit) || r.Complete || len(r.Forward) != 1 || r.Status != SearchInconclusive {
 		t.Fatalf("partial path cap: %+v %v", r, err)
 	}
 }
@@ -146,7 +146,7 @@ func TestBoundedReturnMissIsNotNoReturn(t *testing.T) {
 	if err != nil || !r.Complete {
 		t.Fatal(err)
 	}
-	if r.Returns[0].Status != "NO_RETURN_WITHIN_BOUND" || r.Returns[0].Trace != nil {
+	if r.Returns[0].Status != ReturnNoneWithinBound || r.Returns[0].Trace != nil {
 		t.Fatalf("false no-return: %+v", r.Returns)
 	}
 }
@@ -176,7 +176,7 @@ type limitedSolver struct {
 
 func (s limitedSolver) Solve(ctx context.Context, id string, c sat.CNF) (SolveResult, error) {
 	if *s.remaining == 0 {
-		return SolveResult{Status: "INCONCLUSIVE"}, sat.ErrLimit
+		return SolveResult{Status: SolveInconclusive}, sat.ErrLimit
 	}
 	*s.remaining--
 	return truthSolver{}.Solve(ctx, id, c)
@@ -186,7 +186,7 @@ func TestSolverLimitKeepsFoundPaths(t *testing.T) {
 	// Horizons 0 and 1 are UNSAT, and horizon 2 yields the first path.
 	remaining := 3
 	r, err := Search(context.Background(), twoBits(), limitedSolver{remaining: &remaining}, Options{})
-	if !errors.Is(err, sat.ErrLimit) || r.Status != "INCONCLUSIVE" || r.Complete || r.ForwardComplete || len(r.Forward) != 1 {
+	if !errors.Is(err, sat.ErrLimit) || r.Status != SearchInconclusive || r.Complete || r.ForwardComplete || len(r.Forward) != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if last := r.Queries[len(r.Queries)-1]; last.Error == "" || last.Verified {
@@ -260,7 +260,7 @@ func TestOneStepMatchesOriginalTruthTable(t *testing.T) {
 					next[f] = v
 				}
 				valid = valid && maps.Equal(next, end)
-				if (result.Status == "SAT") != valid {
+				if (result.Status == SolveSAT) != valid {
 					t.Fatalf("%v --%s--> %v: %s want %v", start, action.ID, end, result.Status, valid)
 				}
 			}

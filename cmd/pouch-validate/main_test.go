@@ -41,7 +41,7 @@ func TestCLI(t *testing.T) {
 		SchemaVersion: validation.Version, RequestID: contract.RequestID,
 		AuthoritySHA256: digest, SourceBinding: contract.SourceBinding, Assumptions: contract.Assumptions,
 		Forward:      validation.Trace{States: []validation.State{zero, one}, Actions: []string{"set"}, ClaimShortest: true},
-		ReturnKind:   "return",
+		ReturnKind:   validation.ReturnKindReturn,
 		Return:       &validation.Trace{States: []validation.State{one, zero}, Actions: []string{"reset"}, ClaimShortest: true},
 		ClosedStates: []validation.State{},
 	}

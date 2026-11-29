@@ -38,7 +38,7 @@ func TestPinnedToolsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Complete || len(result.Forward) != 2 || len(result.Returns) != 1 || result.Returns[0].Status != "RETURN_FOUND" {
+	if !result.Complete || len(result.Forward) != 2 || len(result.Returns) != 1 || result.Returns[0].Status != planning.ReturnFound {
 		t.Fatalf("bad search result %+v", result)
 	}
 	raw, err := json.Marshal(c)
@@ -73,7 +73,7 @@ func TestPinnedToolsIntegration(t *testing.T) {
 		if !q.Verified {
 			t.Fatalf("unverified query %+v", q)
 		}
-		if q.Status == "SAT" {
+		if q.Status == planning.SolveSAT {
 			satCount++
 		} else {
 			unsatCount++
@@ -117,7 +117,7 @@ func TestExistingAuthorityFixtures(t *testing.T) {
 				certificate := validation.Package{SchemaVersion: validation.Version, RequestID: c.RequestID, AuthoritySHA256: validation.Digest(raw), SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: p.Trace, ClosedStates: []validation.State{}}
 				returned := result.Returns[p.ReturnIndex]
 				if returned.Trace != nil {
-					certificate.ReturnKind = "return"
+					certificate.ReturnKind = validation.ReturnKindReturn
 					certificate.Return = returned.Trace
 				} else {
 					reach, err := authority.Reachable(context.Background(), returned.Endpoint, c.Baseline)
@@ -127,7 +127,7 @@ func TestExistingAuthorityFixtures(t *testing.T) {
 					if reach.Shortest >= 0 {
 						t.Fatalf("existing fixture has return beyond declared bound: %d", reach.Shortest)
 					}
-					certificate.ReturnKind = "no_return"
+					certificate.ReturnKind = validation.ReturnKindNoReturn
 					certificate.ClosedStates = reach.States
 				}
 				packageBytes, err := json.Marshal(certificate)
@@ -200,12 +200,12 @@ func TestDiscardSATProofKeepsUNSATProof(t *testing.T) {
 			listed = listed || strings.HasSuffix(a.ID, "/proof.drat")
 		}
 		switch q.Status {
-		case "SAT":
+		case planning.SolveSAT:
 			sawSAT = true
 			if statErr == nil || listed {
 				t.Fatalf("SAT query %s kept its proof", q.ID)
 			}
-		case "UNSAT":
+		case planning.SolveUNSAT:
 			sawUNSAT = true
 			if statErr != nil || !listed {
 				t.Fatalf("UNSAT query %s lost its proof", q.ID)

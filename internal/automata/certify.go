@@ -6,11 +6,42 @@ import (
 	"slices"
 
 	"github.com/Yui-Qi-Tang/calx/automaton"
+	"github.com/Yui-Qi-Tang/pouch/internal/planning"
 	"github.com/Yui-Qi-Tang/pouch/internal/run"
 )
 
 // BundleVersion identifies the automaton result schema.
 const BundleVersion = "pouch-automaton-bundle/v1"
+
+// Status is a certification outcome, distinct from SearchStatus.
+type Status string
+
+const (
+	StatusFound             Status = "FOUND"
+	StatusNoPathWithinBound Status = "NO_PATH_WITHIN_BOUND"
+	StatusNoPathInModel     Status = "NO_PATH_IN_MODEL"
+	StatusInconclusive      Status = "INCONCLUSIVE"
+	StatusRejected          Status = "REJECTED"
+)
+
+// RecoveryStatus is the certified recovery conclusion.
+type RecoveryStatus string
+
+const (
+	RecoveryReturnVerified  RecoveryStatus = "RETURN_VERIFIED"
+	RecoveryNoReturnInModel RecoveryStatus = "NO_RETURN_IN_MODEL"
+	RecoveryUnknown         RecoveryStatus = "UNKNOWN"
+)
+
+// Reason explains an UNKNOWN recovery.
+type Reason string
+
+const (
+	ReasonReturnSearchIncomplete        Reason = "RETURN_SEARCH_INCOMPLETE"
+	ReasonChoicesNotEnumerated          Reason = "CHOICES_NOT_ENUMERATED"
+	ReasonReturnExistsBeyondSearchBound Reason = "RETURN_EXISTS_BEYOND_SEARCH_BOUND"
+	ReasonOrbitNotClosed                Reason = "ORBIT_NOT_CLOSED"
+)
 
 // Bundle records a search and its checks against the authority's rule tables.
 // Its status is a certification outcome, distinct from Search.Status.
@@ -20,7 +51,7 @@ type Bundle struct {
 	RequestID       string `json:"request_id"`
 	AuthoritySHA256 string `json:"authority_sha256"`
 	// FOUND, NO_PATH_WITHIN_BOUND, NO_PATH_IN_MODEL, INCONCLUSIVE, or REJECTED.
-	Status string `json:"status"`
+	Status Status `json:"status"`
 	// Search and forward and recovery certification finished.
 	Complete bool `json:"complete"`
 	// model_conditional_conclusion.
@@ -33,12 +64,12 @@ type Bundle struct {
 	Search          Result  `json:"search"`
 	ForwardVerified bool    `json:"forward_verified"`
 	// RETURN_VERIFIED, NO_RETURN_IN_MODEL, or UNKNOWN.
-	RecoveryStatus string `json:"recovery_status"`
+	RecoveryStatus RecoveryStatus `json:"recovery_status"`
 	// Steps from the endpoint to the baseline, when a run established them. It
 	// can exceed the return limit; see Reason.
 	ReturnSteps *int `json:"return_steps"`
 	// Unknown-recovery explanation.
-	Reason      string   `json:"reason,omitempty"`
+	Reason      Reason   `json:"reason,omitempty"`
 	Diagnostics []string `json:"diagnostics"`
 }
 
@@ -47,9 +78,9 @@ type Bundle struct {
 // every UNSAT answer the shortest claims depend on, and can prove there is no
 // return when the run closes without reaching the baseline.
 func Certify(ctx context.Context, a *Authority, digest string, sources run.SourceManifest, result Result) (Bundle, error) {
-	b := Bundle{SchemaVersion: BundleVersion, ProjectVersion: "0.1.0-dev", RequestID: a.RequestID(), AuthoritySHA256: digest, Status: "INCONCLUSIVE", ConclusionKind: "model_conditional_conclusion", Sources: sources, Bits: a.system.bits, Display: a.display, Search: result, RecoveryStatus: "UNKNOWN", Diagnostics: []string{}}
+	b := Bundle{SchemaVersion: BundleVersion, ProjectVersion: "0.1.0-dev", RequestID: a.RequestID(), AuthoritySHA256: digest, Status: StatusInconclusive, ConclusionKind: "model_conditional_conclusion", Sources: sources, Bits: a.system.bits, Display: a.display, Search: result, RecoveryStatus: RecoveryUnknown, Diagnostics: []string{}}
 	refuse := func(err error) (Bundle, error) {
-		b.Status = "REJECTED"
+		b.Status = StatusRejected
 		return b, err
 	}
 	meets := func(state automaton.State) bool {
@@ -69,10 +100,10 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 			b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
 			return b, nil
 		}
-		if err := result.checkLedger("forward", result.ForwardLimit, false); err != nil {
+		if err := result.checkLedger(planning.DirectionForward, result.ForwardLimit, false); err != nil {
 			return refuse(err)
 		}
-		b.Status = "NO_PATH_WITHIN_BOUND"
+		b.Status = StatusNoPathWithinBound
 		if !result.Deterministic {
 			b.Complete = result.Complete
 			return b, nil
@@ -80,12 +111,12 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 		hit, closed, err := a.system.walk(ctx, a.start, meets, limit)
 		switch {
 		case err != nil:
-			b.Status = "INCONCLUSIVE"
+			b.Status = StatusInconclusive
 			return b, err
 		case hit >= 0 && hit <= result.ForwardLimit:
 			return refuse(errors.New("false forward exhaustion"))
 		case closed:
-			b.Status = "NO_PATH_IN_MODEL"
+			b.Status = StatusNoPathInModel
 		}
 		b.Complete = result.Complete
 		return b, nil
@@ -101,7 +132,7 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 	if !slices.Equal(forward.States[0], a.start) || !meets(endpoint) {
 		return refuse(errors.New("forward run misses start or goal"))
 	}
-	if err := result.checkLedger("forward", len(forward.Choices), true); err != nil {
+	if err := result.checkLedger(planning.DirectionForward, len(forward.Choices), true); err != nil {
 		return refuse(err)
 	}
 	if result.Deterministic {
@@ -114,12 +145,12 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 		}
 	}
 	b.ForwardVerified = true
-	b.Status = "FOUND"
+	b.Status = StatusFound
 	reached := func(state automaton.State) bool { return slices.Equal(state, a.baseline) }
 	switch {
-	case result.Return == nil || result.Return.Status == "UNKNOWN":
-		b.Reason = "RETURN_SEARCH_INCOMPLETE"
-	case result.Return.Status == "RETURN_FOUND":
+	case result.Return == nil || result.Return.Status == ReturnUnknown:
+		b.Reason = ReasonReturnSearchIncomplete
+	case result.Return.Status == ReturnFound:
 		if result.Return.Trace == nil {
 			return refuse(errors.New("return witness missing"))
 		}
@@ -134,7 +165,7 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 			return refuse(errors.New("return run misses endpoint or baseline"))
 		}
 		cost := len(back.Choices)
-		if err := result.checkLedger("return", cost, true); err != nil {
+		if err := result.checkLedger(planning.DirectionReturn, cost, true); err != nil {
 			return refuse(err)
 		}
 		if result.Deterministic {
@@ -146,14 +177,14 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 				return refuse(errors.New("false shortest return claim"))
 			}
 		}
-		b.RecoveryStatus, b.ReturnSteps = "RETURN_VERIFIED", &cost
+		b.RecoveryStatus, b.ReturnSteps = RecoveryReturnVerified, &cost
 	case !result.Deterministic:
-		if err := result.checkLedger("return", result.ReturnLimit, false); err != nil {
+		if err := result.checkLedger(planning.DirectionReturn, result.ReturnLimit, false); err != nil {
 			return refuse(err)
 		}
-		b.Reason = "CHOICES_NOT_ENUMERATED"
+		b.Reason = ReasonChoicesNotEnumerated
 	default:
-		if err := result.checkLedger("return", result.ReturnLimit, false); err != nil {
+		if err := result.checkLedger(planning.DirectionReturn, result.ReturnLimit, false); err != nil {
 			return refuse(err)
 		}
 		hit, closed, err := a.system.walk(ctx, endpoint, reached, limit)
@@ -163,14 +194,14 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 		case hit >= 0 && hit <= result.ReturnLimit:
 			return refuse(errors.New("false return exhaustion"))
 		case hit >= 0:
-			b.ReturnSteps, b.Reason = &hit, "RETURN_EXISTS_BEYOND_SEARCH_BOUND"
+			b.ReturnSteps, b.Reason = &hit, ReasonReturnExistsBeyondSearchBound
 		case closed:
-			b.RecoveryStatus = "NO_RETURN_IN_MODEL"
+			b.RecoveryStatus = RecoveryNoReturnInModel
 		default:
-			b.Reason = "ORBIT_NOT_CLOSED"
+			b.Reason = ReasonOrbitNotClosed
 		}
 	}
-	b.Complete = result.Complete && b.RecoveryStatus != "UNKNOWN"
+	b.Complete = result.Complete && b.RecoveryStatus != RecoveryUnknown
 	if !b.Complete {
 		b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
 	}
@@ -181,15 +212,15 @@ func Certify(ctx context.Context, a *Authority, digest string, sources run.Sourc
 // verified UNSAT at every length before last, then a verified answer at last,
 // SAT when found and UNSAT otherwise. A system with choices has no walk, so this
 // is what ties its shortest claims to the solver's checked answers.
-func (r Result) checkLedger(direction string, last int, found bool) error {
+func (r Result) checkLedger(direction planning.Direction, last int, found bool) error {
 	horizon := 0
 	for _, q := range r.Queries {
 		if q.Direction != direction {
 			continue
 		}
-		want := "UNSAT"
+		want := planning.SolveUNSAT
 		if found && horizon == last {
-			want = "SAT"
+			want = planning.SolveSAT
 		}
 		if q.Horizon != horizon || horizon > last || q.Status != want || !q.Verified {
 			return errors.New("query ledger does not support the claim")

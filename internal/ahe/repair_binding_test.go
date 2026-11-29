@@ -135,7 +135,7 @@ func loadRepairFiles(t *testing.T, base, manifestHash string, fileCount int) rep
 	out := repairInput{Inputs: in, ReportRaw: repairRead(t, filepath.Join(base, "replay/result.json"), repairReport)}
 	repairDecode(t, repairRead(t, filepath.Join(base, "model/bundle.json"), repairBundle), &out.Bundle)
 	repairDecode(t, out.ReportRaw, &out.Report)
-	if !out.Bundle.Complete || out.Bundle.Status != "FOUND" || !reflect.DeepEqual(out.Bundle.Contract, in.Authority.Contract()) || out.Report.Schema != "pouch-fixed-file-replay/v1" || out.Report.Status != "PASS" || out.Report.AuthoritySHA256 != repairAuthority || out.Report.BundleSHA256 != repairBundle || out.Report.RequestID != repairRequest || len(out.Report.Paths) != 6 || len(out.Bundle.Paths) != 6 {
+	if !out.Bundle.Complete || out.Bundle.Status != run.StatusFound || !reflect.DeepEqual(out.Bundle.Contract, in.Authority.Contract()) || out.Report.Schema != "pouch-fixed-file-replay/v1" || out.Report.Status != "PASS" || out.Report.AuthoritySHA256 != repairAuthority || out.Report.BundleSHA256 != repairBundle || out.Report.RequestID != repairRequest || len(out.Report.Paths) != 6 || len(out.Bundle.Paths) != 6 {
 		t.Fatal("fixed recorded run binding mismatch")
 	}
 	var history struct{ Initial, Patched, Final repairSnapshot }
@@ -160,7 +160,7 @@ func loadRepairFiles(t *testing.T, base, manifestHash string, fileCount int) rep
 		}
 		var pkg validation.Package
 		repairDecode(t, raw, &pkg)
-		if receipt.ReturnKind != "return" || receipt.ForwardCost != 3 || receipt.ReturnCost != 3 || !reflect.DeepEqual(p.Receipt, &receipt) || out.Report.Paths[n].ID != p.ID {
+		if receipt.ReturnKind != validation.ReturnKindReturn || receipt.ForwardCost != 3 || receipt.ReturnCost != 3 || !reflect.DeepEqual(p.Receipt, &receipt) || out.Report.Paths[n].ID != p.ID {
 			t.Fatal("model/record receipt mismatch")
 		}
 		if err := checkRepairPath(out.Report.Paths[n], pkg, history.Initial, history.Patched); err != nil {

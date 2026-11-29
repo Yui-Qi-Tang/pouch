@@ -27,7 +27,7 @@ func fixture(t *testing.T) (Space, []byte, *Prepared, []byte) {
 	start := maps.Clone(c.Start)
 	chosen := validation.State{"fix": "yes", "phase": "1"}
 	done := validation.State{"fix": "yes", "phase": "done"}
-	pkg := validation.Package{SchemaVersion: validation.Version, RequestID: c.RequestID, AuthoritySHA256: validation.Digest(p.Authority()), SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: validation.Trace{States: []validation.State{start, chosen, done}, Actions: []string{"choose_fix_yes", "submit_candidate"}, ClaimShortest: true}, ReturnKind: "return", Return: &validation.Trace{States: []validation.State{done, chosen, start}, Actions: []string{"clear_submission", "withdraw_fix_yes"}, ClaimShortest: true}, ClosedStates: []validation.State{}}
+	pkg := validation.Package{SchemaVersion: validation.Version, RequestID: c.RequestID, AuthoritySHA256: validation.Digest(p.Authority()), SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: validation.Trace{States: []validation.State{start, chosen, done}, Actions: []string{"choose_fix_yes", "submit_candidate"}, ClaimShortest: true}, ReturnKind: validation.ReturnKindReturn, Return: &validation.Trace{States: []validation.State{done, chosen, start}, Actions: []string{"clear_submission", "withdraw_fix_yes"}, ClaimShortest: true}, ClosedStates: []validation.State{}}
 	pr, _ := json.Marshal(pkg)
 	return s, raw, p, pr
 }

@@ -47,12 +47,30 @@ func (o Options) defaults() (Options, error) {
 	return o, nil
 }
 
+// SearchStatus is the outcome of Search.
+type SearchStatus string
+
+const (
+	SearchFound             SearchStatus = "FOUND"
+	SearchNoPathWithinBound SearchStatus = "NO_PATH_WITHIN_BOUND"
+	SearchInconclusive      SearchStatus = "INCONCLUSIVE"
+)
+
+// ReturnStatus is the outcome of the return search.
+type ReturnStatus string
+
+const (
+	ReturnUnknown         ReturnStatus = "UNKNOWN"
+	ReturnFound           ReturnStatus = "RETURN_FOUND"
+	ReturnNoneWithinBound ReturnStatus = "NO_RETURN_WITHIN_BOUND"
+)
+
 // Return is a separate shortest search from the forward endpoint to the baseline.
 type Return struct {
 	// UNKNOWN, RETURN_FOUND, or NO_RETURN_WITHIN_BOUND.
-	Status   string   `json:"status"`
-	Trace    *Trace   `json:"trace"`
-	QueryIDs []string `json:"query_ids"`
+	Status   ReturnStatus `json:"status"`
+	Trace    *Trace       `json:"trace"`
+	QueryIDs []string     `json:"query_ids"`
 }
 
 // Result keeps solver evidence on interruption; Complete never survives an error.
@@ -75,19 +93,19 @@ type Result struct {
 	ForwardComplete bool `json:"forward_complete"`
 	Complete        bool `json:"complete"`
 	// FOUND, NO_PATH_WITHIN_BOUND, or INCONCLUSIVE.
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
+	Status SearchStatus `json:"status"`
+	Error  string       `json:"error,omitempty"`
 }
 
 // Search finds the shortest run from the start to the goal, then the shortest run
 // from its endpoint to the baseline. Shortest implies first hit: an earlier hit
 // would be a shorter run. It uses no simulation or recorded answer as input.
 func Search(ctx context.Context, a *Authority, solver planning.Solver, options Options) (result Result, err error) {
-	result = Result{SchemaVersion: "pouch-automaton-search/v1", Policy: "shortest-run/" + automaton.Profile, Status: "INCONCLUSIVE", ForwardLimit: a.contract.ForwardLimit, ReturnLimit: a.contract.ReturnLimit, Deterministic: a.system.totalChoices == 0, Queries: []planning.Query{}}
+	result = Result{SchemaVersion: "pouch-automaton-search/v1", Policy: "shortest-run/" + automaton.Profile, Status: SearchInconclusive, ForwardLimit: a.contract.ForwardLimit, ReturnLimit: a.contract.ReturnLimit, Deterministic: a.system.totalChoices == 0, Queries: []planning.Query{}}
 	defer func() {
 		if err != nil {
 			result.Complete = false
-			result.Status = "INCONCLUSIVE"
+			result.Status = SearchInconclusive
 			result.Error = err.Error()
 		}
 	}()
@@ -99,7 +117,7 @@ func Search(ctx context.Context, a *Authority, solver planning.Solver, options O
 	if solver == nil {
 		return result, errors.New("missing solver")
 	}
-	solve := func(direction string, h int, start automaton.State, goal automaton.Pattern) (*Trace, string, error) {
+	solve := func(direction planning.Direction, h int, start automaton.State, goal automaton.Pattern) (*Trace, string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
 		}
@@ -127,10 +145,10 @@ func Search(ctx context.Context, a *Authority, solver planning.Solver, options O
 		if err != nil {
 			return nil, id, err
 		}
-		if !response.Verified || (response.Status != "SAT" && response.Status != "UNSAT") {
+		if !response.Verified || (response.Status != planning.SolveSAT && response.Status != planning.SolveUNSAT) {
 			return nil, id, errors.New("solver result lacks verified status")
 		}
-		if response.Status == "UNSAT" {
+		if response.Status == planning.SolveUNSAT {
 			return nil, id, nil
 		}
 		trajectory, err := enc.Decode(response.Assignment)
@@ -141,24 +159,24 @@ func Search(ctx context.Context, a *Authority, solver planning.Solver, options O
 		return &trace, id, nil
 	}
 	for h := 0; h <= a.contract.ForwardLimit && result.Forward == nil; h++ {
-		if result.Forward, _, err = solve("forward", h, a.start, a.goal); err != nil {
+		if result.Forward, _, err = solve(planning.DirectionForward, h, a.start, a.goal); err != nil {
 			return result, err
 		}
 	}
 	result.ForwardComplete = true
 	if result.Forward == nil {
 		result.Complete = true
-		result.Status = "NO_PATH_WITHIN_BOUND"
+		result.Status = SearchNoPathWithinBound
 		return result, nil
 	}
 	endpoint, ok := decodeBits(result.Forward.States[len(result.Forward.States)-1], len(a.start))
 	if !ok {
 		return result, errors.New("decoded endpoint has the wrong size")
 	}
-	result.Return = &Return{Status: "UNKNOWN", QueryIDs: []string{}}
+	result.Return = &Return{Status: ReturnUnknown, QueryIDs: []string{}}
 	baseline := a.system.pattern(a.baseline)
 	for h := 0; h <= a.contract.ReturnLimit && result.Return.Trace == nil; h++ {
-		trace, id, err := solve("return", h, endpoint, baseline)
+		trace, id, err := solve(planning.DirectionReturn, h, endpoint, baseline)
 		if id != "" {
 			result.Return.QueryIDs = append(result.Return.QueryIDs, id)
 		}
@@ -167,12 +185,12 @@ func Search(ctx context.Context, a *Authority, solver planning.Solver, options O
 		}
 		result.Return.Trace = trace
 	}
-	result.Return.Status = "NO_RETURN_WITHIN_BOUND"
+	result.Return.Status = ReturnNoneWithinBound
 	if result.Return.Trace != nil {
-		result.Return.Status = "RETURN_FOUND"
+		result.Return.Status = ReturnFound
 	}
 	result.Complete = true
-	result.Status = "FOUND"
+	result.Status = SearchFound
 	return result, nil
 }
 

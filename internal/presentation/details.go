@@ -141,7 +141,7 @@ func describePaths(bundle run.Bundle, details viewerDetails, declaredCase string
 			if checked.Receipt != nil && checked.ForwardVerified {
 				cost := checked.Receipt.ForwardCost
 				view.ForwardCost = &cost
-				if checked.RecoveryStatus == "RETURN_VERIFIED" && checked.Return != nil && checked.Receipt.ReturnKind == "return" {
+				if checked.RecoveryStatus == run.RecoveryReturnVerified && checked.Return != nil && checked.Receipt.ReturnKind == validation.ReturnKindReturn {
 					cost := checked.Receipt.ReturnCost
 					view.ReturnCost = &cost
 				}

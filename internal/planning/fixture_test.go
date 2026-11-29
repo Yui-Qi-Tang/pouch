@@ -133,8 +133,8 @@ func TestSearchReplaysOriginalRules(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if back.Status != "RETURN_FOUND" {
-					if back.Status != "NO_RETURN_WITHIN_BOUND" || (reach.Witness != nil && reach.Shortest <= c.ReturnLimit) {
+				if back.Status != ReturnFound {
+					if back.Status != ReturnNoneWithinBound || (reach.Witness != nil && reach.Shortest <= c.ReturnLimit) {
 						t.Fatalf("%s, original rules give shortest %d", back.Status, reach.Shortest)
 					}
 					continue

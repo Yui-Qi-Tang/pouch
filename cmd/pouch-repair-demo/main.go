@@ -132,7 +132,7 @@ func execute(ctx context.Context, input, authoritySHA, bundleSHA, requestID, out
 	if err := json.Unmarshal(bundleRaw, &b); err != nil {
 		return err
 	}
-	if !b.Complete || b.Status != "FOUND" || b.AuthoritySHA256 != authoritySHA || !reflect.DeepEqual(b.Contract, in.Authority.Contract()) {
+	if !b.Complete || b.Status != run.StatusFound || b.AuthoritySHA256 != authoritySHA || !reflect.DeepEqual(b.Contract, in.Authority.Contract()) {
 		return errors.New("model bundle mismatch or incomplete")
 	}
 	packages := make([]validation.Package, len(b.Paths))
@@ -147,7 +147,7 @@ func execute(ctx context.Context, input, authoritySHA, bundleSHA, requestID, out
 		if err != nil {
 			return fmt.Errorf("package %s: %w", p.ID, err)
 		}
-		if receipt.ReturnKind != "return" || receipt.ForwardCost != 3 || receipt.ReturnCost != 3 {
+		if receipt.ReturnKind != validation.ReturnKindReturn || receipt.ForwardCost != 3 || receipt.ReturnCost != 3 {
 			return errors.New("expected three apply and three reverse operations")
 		}
 		if err := json.Unmarshal(raw, &packages[i]); err != nil {

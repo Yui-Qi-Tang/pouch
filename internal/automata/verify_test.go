@@ -69,7 +69,7 @@ func TestVerifyAcceptsSavedBundles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receipt.BundleSHA256 != validation.Digest(raw) || receipt.ForwardCost == nil || *receipt.ForwardCost != 2 || receipt.ReturnSteps == nil || *receipt.ReturnSteps != 10 || !receipt.WalkChecked || !receipt.Complete || receipt.RecoveryStatus != "RETURN_VERIFIED" {
+	if receipt.BundleSHA256 != validation.Digest(raw) || receipt.ForwardCost == nil || *receipt.ForwardCost != 2 || receipt.ReturnSteps == nil || *receipt.ReturnSteps != 10 || !receipt.WalkChecked || !receipt.Complete || receipt.RecoveryStatus != RecoveryReturnVerified {
 		t.Fatalf("%+v", receipt)
 	}
 	a, digest, _ = choiceCase(t)
@@ -93,7 +93,7 @@ func TestVerifySettlesNoReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receipt.RecoveryStatus != "NO_RETURN_IN_MODEL" || !receipt.Complete {
+	if receipt.RecoveryStatus != RecoveryNoReturnInModel || !receipt.Complete {
 		t.Fatalf("%+v", receipt)
 	}
 }
@@ -120,18 +120,18 @@ func TestVerifyRejectsTamperedBundles(t *testing.T) {
 		change func(*Bundle)
 		code   string
 	}{
-		"status":         {func(b *Bundle) { b.Status = "NO_PATH_IN_MODEL" }, "BUNDLE_CLAIM_MISMATCH"},
+		"status":         {func(b *Bundle) { b.Status = StatusNoPathInModel }, "BUNDLE_CLAIM_MISMATCH"},
 		"complete":       {func(b *Bundle) { b.Complete = false }, "BUNDLE_CLAIM_MISMATCH"},
-		"recovery":       {func(b *Bundle) { b.RecoveryStatus = "NO_RETURN_IN_MODEL" }, "BUNDLE_CLAIM_MISMATCH"},
+		"recovery":       {func(b *Bundle) { b.RecoveryStatus = RecoveryNoReturnInModel }, "BUNDLE_CLAIM_MISMATCH"},
 		"return steps":   {func(b *Bundle) { b.ReturnSteps = &longer }, "BUNDLE_CLAIM_MISMATCH"},
-		"reason":         {func(b *Bundle) { b.Reason = "ORBIT_NOT_CLOSED" }, "BUNDLE_CLAIM_MISMATCH"},
+		"reason":         {func(b *Bundle) { b.Reason = ReasonOrbitNotClosed }, "BUNDLE_CLAIM_MISMATCH"},
 		"observed fact":  {func(b *Bundle) { b.ObservedFact = true }, "BUNDLE_CLAIM_MISMATCH"},
 		"bits":           {func(b *Bundle) { b.Bits = 1 }, "BUNDLE_CLAIM_MISMATCH"},
 		"display":        {func(b *Bundle) { b.Display.Columns = 4 }, "BUNDLE_CLAIM_MISMATCH"},
 		"diagnostics":    {func(b *Bundle) { b.Diagnostics = []string{"NOTE"} }, "BUNDLE_CLAIM_MISMATCH"},
 		"forward state":  {func(b *Bundle) { b.Search.Forward.States[1] = strings.Repeat("0", 4) }, "BUNDLE_CLAIM_REJECTED"},
 		"return state":   {func(b *Bundle) { b.Search.Return.Trace.States[1] = strings.Repeat("0", 4) }, "BUNDLE_CLAIM_REJECTED"},
-		"query answer":   {func(b *Bundle) { b.Search.Queries[0].Status = "SAT" }, "BUNDLE_CLAIM_REJECTED"},
+		"query answer":   {func(b *Bundle) { b.Search.Queries[0].Status = planning.SolveSAT }, "BUNDLE_CLAIM_REJECTED"},
 		"query verified": {func(b *Bundle) { b.Search.Queries[0].Verified = false }, "BUNDLE_CLAIM_REJECTED"},
 		"query dropped":  {func(b *Bundle) { b.Search.Queries = b.Search.Queries[1:] }, "BUNDLE_CLAIM_REJECTED"},
 		"forward limit":  {func(b *Bundle) { b.Search.ForwardLimit = 2 }, "BUNDLE_CLAIM_REJECTED"},
@@ -197,10 +197,10 @@ func TestWalkRejectsConsistentFalseExhaustion(t *testing.T) {
 	a, digest := deterministicCase(t)
 	raw := savedBundle(t, a, digest)
 	changed := tamper(t, raw, func(b *Bundle) {
-		b.Search.Forward, b.Search.Return, b.Status = nil, nil, "NO_PATH_WITHIN_BOUND"
+		b.Search.Forward, b.Search.Return, b.Status = nil, nil, StatusNoPathWithinBound
 		b.Search.Queries = b.Search.Queries[:0]
 		for h := 0; h <= b.Search.ForwardLimit; h++ {
-			b.Search.Queries = append(b.Search.Queries, planningQuery("forward", h))
+			b.Search.Queries = append(b.Search.Queries, planningQuery(planning.DirectionForward, h))
 		}
 	})
 	if _, err := Verify(context.Background(), a, digest, a.RequestID(), changed); !isRejection(err, "BUNDLE_CLAIM_REJECTED") {
@@ -208,6 +208,6 @@ func TestWalkRejectsConsistentFalseExhaustion(t *testing.T) {
 	}
 }
 
-func planningQuery(direction string, horizon int) planning.Query {
-	return planning.Query{Direction: direction, Horizon: horizon, Status: "UNSAT", Verified: true}
+func planningQuery(direction planning.Direction, horizon int) planning.Query {
+	return planning.Query{Direction: direction, Horizon: horizon, Status: planning.SolveUNSAT, Verified: true}
 }

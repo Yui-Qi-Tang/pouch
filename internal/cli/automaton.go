@@ -134,12 +134,12 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 		return 2
 	}
 	summary := struct {
-		Status         string `json:"status"`
-		Complete       bool   `json:"complete"`
-		RecoveryStatus string `json:"recovery_status"`
-		Reason         string `json:"reason,omitempty"`
-		Queries        int    `json:"queries"`
-		Bundle         string `json:"bundle"`
+		Status         automata.Status         `json:"status"`
+		Complete       bool                    `json:"complete"`
+		RecoveryStatus automata.RecoveryStatus `json:"recovery_status"`
+		Reason         automata.Reason         `json:"reason,omitempty"`
+		Queries        int                     `json:"queries"`
+		Bundle         string                  `json:"bundle"`
 	}{bundle.Status, bundle.Complete, bundle.RecoveryStatus, bundle.Reason, len(result.Queries), "bundle.json"}
 	if e = output(out, summary); e != nil {
 		fmt.Fprintln(errout, e)
@@ -148,7 +148,7 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 	switch {
 	case certErr != nil:
 		fmt.Fprintln(errout, certErr)
-		if bundle.Status == "REJECTED" {
+		if bundle.Status == automata.StatusRejected {
 			return 1
 		}
 		return 2

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	calxsat "github.com/Yui-Qi-Tang/calx/sat"
+	"github.com/Yui-Qi-Tang/pouch/internal/planning"
 )
 
 func pinnedScript(t *testing.T, body string) (string, string) {
@@ -45,7 +46,7 @@ func tinyCNF() calxsat.CNF {
 func TestCheckedSATAndArtifactIsolation(t *testing.T) {
 	r := fixtureRunner(t, "echo 's SATISFIABLE'; echo 'v 1 0'; exit 10", "exit 1", 10*time.Second)
 	result, err := r.Solve(context.Background(), "q0", tinyCNF())
-	if err != nil || !result.Verified || result.Status != "SAT" {
+	if err != nil || !result.Verified || result.Status != planning.SolveSAT {
 		t.Fatalf("%+v %v", result, err)
 	}
 	if len(result.Artifacts) < 5 {
@@ -112,12 +113,12 @@ func TestPinsAndPrivateCopy(t *testing.T) {
 func TestUnknownAndUnverifiedResultsHaveNoAssignment(t *testing.T) {
 	r := fixtureRunner(t, "echo 's UNKNOWN'; exit 0", "exit 1", 10*time.Second)
 	result, err := r.Solve(context.Background(), "unknown", tinyCNF())
-	if !errors.Is(err, calxsat.ErrInconclusive) || result.Status != "INCONCLUSIVE" || result.Verified || result.Assignment != nil {
+	if !errors.Is(err, calxsat.ErrInconclusive) || result.Status != planning.SolveInconclusive || result.Verified || result.Assignment != nil {
 		t.Fatalf("%+v %v", result, err)
 	}
 	r = fixtureRunner(t, "echo 's SATISFIABLE'; echo 'v -1 0'; exit 10", "exit 1", 10*time.Second)
 	result, err = r.Solve(context.Background(), "wrong", tinyCNF())
-	if !errors.Is(err, calxsat.ErrValidation) || result.Status != "SAT" || result.Verified || result.Assignment != nil {
+	if !errors.Is(err, calxsat.ErrValidation) || result.Status != planning.SolveSAT || result.Verified || result.Assignment != nil {
 		t.Fatalf("%+v %v", result, err)
 	}
 }
@@ -146,7 +147,7 @@ func TestFormulaLimitKeepsItsCategory(t *testing.T) {
 	}
 	formula := calxsat.CNF{Variables: []calxsat.Variable{{ID: 1}}, Clauses: [][]int{{1}, {1}}}
 	got, err := r.Solve(context.Background(), "q000000", formula)
-	if !errors.Is(err, calxsat.ErrInputLimit) || got.Verified || got.Status != "INCONCLUSIVE" || got.Assignment != nil {
+	if !errors.Is(err, calxsat.ErrInputLimit) || got.Verified || got.Status != planning.SolveInconclusive || got.Assignment != nil {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
@@ -165,7 +166,7 @@ func TestProofLimitIsConfigured(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := r.Solve(context.Background(), "q000000", tinyCNF())
-		if got.Status != "UNSAT" || got.Verified != tc.verified {
+		if got.Status != planning.SolveUNSAT || got.Verified != tc.verified {
 			t.Fatalf("limit %d: %+v %v", tc.limit, got, err)
 		}
 		if !tc.verified && (!errors.Is(err, calxsat.ErrProofLimit) || err.Error() != "resolver limit exceeded: proof size") {

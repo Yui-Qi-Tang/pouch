@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Yui-Qi-Tang/pouch/internal/ahe"
+	"github.com/Yui-Qi-Tang/pouch/internal/planning"
 	"github.com/Yui-Qi-Tang/pouch/internal/run"
 	"github.com/Yui-Qi-Tang/pouch/internal/validation"
 )
@@ -180,12 +181,12 @@ func TestSolveDiscardSATProof(t *testing.T) {
 	for _, q := range bundle.Search.Queries {
 		_, statErr := os.Stat(filepath.Join(dir, "solver", q.ID, "proof.drat"))
 		switch q.Status {
-		case "SAT":
+		case planning.SolveSAT:
 			sawSAT = true
 			if statErr == nil {
 				t.Fatalf("SAT query %s kept a proof", q.ID)
 			}
-		case "UNSAT":
+		case planning.SolveUNSAT:
 			sawUNSAT = true
 			if statErr != nil || !q.Verified {
 				t.Fatalf("UNSAT query %s: %v verified=%v", q.ID, statErr, q.Verified)

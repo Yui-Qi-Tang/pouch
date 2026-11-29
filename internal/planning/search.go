@@ -25,12 +25,47 @@ type Artifact struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+// SolveStatus is a solver answer. It is not a check: see SolveResult.Verified.
+type SolveStatus string
+
+const (
+	SolveSAT          SolveStatus = "SAT"
+	SolveUNSAT        SolveStatus = "UNSAT"
+	SolveInconclusive SolveStatus = "INCONCLUSIVE"
+)
+
+// Direction names the search a query belongs to.
+type Direction string
+
+const (
+	DirectionForward Direction = "forward"
+	DirectionReturn  Direction = "return"
+)
+
+// SearchStatus is the outcome of Search.
+type SearchStatus string
+
+const (
+	SearchFound             SearchStatus = "FOUND"
+	SearchNoPathWithinBound SearchStatus = "NO_PATH_WITHIN_BOUND"
+	SearchInconclusive      SearchStatus = "INCONCLUSIVE"
+)
+
+// ReturnStatus is the outcome of one return search.
+type ReturnStatus string
+
+const (
+	ReturnUnknown         ReturnStatus = "UNKNOWN"
+	ReturnFound           ReturnStatus = "RETURN_FOUND"
+	ReturnNoneWithinBound ReturnStatus = "NO_RETURN_WITHIN_BOUND"
+)
+
 // SolveResult preserves a solver answer and whether its evidence was checked.
 // A SAT/UNSAT label alone is insufficient: callers must check Verified and error.
 // Field values and failure cases are documented in this package's README.md.
 type SolveResult struct {
 	// SAT, UNSAT, or INCONCLUSIVE from the bundled runner.
-	Status string `json:"status"`
+	Status SolveStatus `json:"status"`
 	// Total one-based DIMACS assignment for a verified SAT result.
 	Assignment map[int]bool `json:"-"`
 	// Formula evidence checked, not original-rule replay or source truth.
@@ -79,14 +114,14 @@ func (o Options) defaults() (Options, error) {
 type Query struct {
 	ID string `json:"id"`
 	// forward or return.
-	Direction string `json:"direction"`
+	Direction Direction `json:"direction"`
 	// Exact action count, including zero; not the maximum length.
 	Horizon int `json:"horizon"`
 	// Copied solver answer; inspect Verified and Error as well.
-	Status    string     `json:"status"`
-	Verified  bool       `json:"verified"`
-	Artifacts []Artifact `json:"artifacts"`
-	Error     string     `json:"error,omitempty"`
+	Status    SolveStatus `json:"status"`
+	Verified  bool        `json:"verified"`
+	Artifacts []Artifact  `json:"artifacts"`
+	Error     string      `json:"error,omitempty"`
 }
 
 // Path is one action-sequence-distinct forward trace and its return search index.
@@ -103,7 +138,7 @@ type Path struct {
 type Return struct {
 	Endpoint validation.State `json:"endpoint"`
 	// UNKNOWN, RETURN_FOUND, or NO_RETURN_WITHIN_BOUND.
-	Status string `json:"status"`
+	Status ReturnStatus `json:"status"`
 	// Nil means no witness; a non-nil zero-step trace is valid.
 	Trace *validation.Trace `json:"trace"`
 	// Shortest witness found, or all allowed lengths exhausted; not all
@@ -140,7 +175,7 @@ type Result struct {
 	// recoverable.
 	Complete bool `json:"complete"`
 	// FOUND, NO_PATH_WITHIN_BOUND, or INCONCLUSIVE; see README.md.
-	Status string `json:"status"`
+	Status SearchStatus `json:"status"`
 	// Returned error text; diagnostic, not a stable code.
 	Error string `json:"error,omitempty"`
 }
@@ -149,11 +184,11 @@ type Result struct {
 // then seeks one shortest return for every distinct complete endpoint. It uses no
 // direct evaluator, expected path collection or historical answer as search input.
 func Search(ctx context.Context, c validation.Contract, solver Solver, options Options) (result Result, err error) {
-	result = Result{SchemaVersion: "pouch-search/v1", Policy: "simple-first-hit/action-sequence", Status: "INCONCLUSIVE", ForwardLimit: c.ForwardLimit, ReturnLimit: c.ReturnLimit, Forward: []Path{}, Returns: []Return{}, Queries: []Query{}}
+	result = Result{SchemaVersion: "pouch-search/v1", Policy: "simple-first-hit/action-sequence", Status: SearchInconclusive, ForwardLimit: c.ForwardLimit, ReturnLimit: c.ReturnLimit, Forward: []Path{}, Returns: []Return{}, Queries: []Query{}}
 	defer func() {
 		if err != nil {
 			result.Complete = false
-			result.Status = "INCONCLUSIVE"
+			result.Status = SearchInconclusive
 			result.Error = err.Error()
 		}
 	}()
@@ -171,7 +206,7 @@ func Search(ctx context.Context, c validation.Contract, solver Solver, options O
 	}
 	result.Matrix = matrix
 	model := finiteModel(c.Model)
-	solve := func(direction string, h int, blocked [][]string, start, goal validation.State) (*finite.Encoding, SolveResult, string, error) {
+	solve := func(direction Direction, h int, blocked [][]string, start, goal validation.State) (*finite.Encoding, SolveResult, string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, SolveResult{}, "", err
 		}
@@ -196,7 +231,7 @@ func Search(ctx context.Context, c validation.Contract, solver Solver, options O
 		if err != nil {
 			return enc, response, id, err
 		}
-		if !response.Verified || (response.Status != "SAT" && response.Status != "UNSAT") {
+		if !response.Verified || (response.Status != SolveSAT && response.Status != SolveUNSAT) {
 			return enc, response, id, fmt.Errorf("solver result lacks verified status")
 		}
 		return enc, response, id, nil
@@ -205,11 +240,11 @@ func Search(ctx context.Context, c validation.Contract, solver Solver, options O
 	for h := 0; h <= c.ForwardLimit; h++ {
 		blocked := [][]string{}
 		for {
-			enc, response, id, solveErr := solve("forward", h, blocked, c.Start, c.Goal)
+			enc, response, id, solveErr := solve(DirectionForward, h, blocked, c.Start, c.Goal)
 			if solveErr != nil {
 				return result, solveErr
 			}
-			if response.Status == "UNSAT" {
+			if response.Status == SolveUNSAT {
 				break
 			}
 			trace, decodeErr := decode(enc, response.Assignment)
@@ -242,36 +277,36 @@ func Search(ctx context.Context, c validation.Contract, solver Solver, options O
 		index := len(result.Returns)
 		endpoints[key] = index
 		result.Forward[i].ReturnIndex = index
-		result.Returns = append(result.Returns, Return{Endpoint: endpoint, Status: "UNKNOWN", QueryIDs: []string{}})
+		result.Returns = append(result.Returns, Return{Endpoint: endpoint, Status: ReturnUnknown, QueryIDs: []string{}})
 		for h := 0; h <= c.ReturnLimit; h++ {
-			enc, response, id, solveErr := solve("return", h, nil, endpoint, c.Baseline)
+			enc, response, id, solveErr := solve(DirectionReturn, h, nil, endpoint, c.Baseline)
 			if id != "" {
 				result.Returns[index].QueryIDs = append(result.Returns[index].QueryIDs, id)
 			}
 			if solveErr != nil {
 				return result, solveErr
 			}
-			if response.Status == "SAT" {
+			if response.Status == SolveSAT {
 				trace, decodeErr := decode(enc, response.Assignment)
 				if decodeErr != nil {
 					return result, decodeErr
 				}
 				trace.ClaimShortest = true
 				result.Returns[index].Trace = &trace
-				result.Returns[index].Status = "RETURN_FOUND"
+				result.Returns[index].Status = ReturnFound
 				result.Returns[index].CompleteWithinBound = true
 				break
 			}
 		}
 		if result.Returns[index].Trace == nil {
-			result.Returns[index].Status = "NO_RETURN_WITHIN_BOUND"
+			result.Returns[index].Status = ReturnNoneWithinBound
 			result.Returns[index].CompleteWithinBound = true
 		}
 	}
 	result.Complete = true
-	result.Status = "FOUND"
+	result.Status = SearchFound
 	if len(result.Forward) == 0 {
-		result.Status = "NO_PATH_WITHIN_BOUND"
+		result.Status = SearchNoPathWithinBound
 	}
 	return result, nil
 }

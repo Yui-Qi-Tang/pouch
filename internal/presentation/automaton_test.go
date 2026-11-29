@@ -11,7 +11,7 @@ import (
 
 func automatonBundle() automata.Bundle {
 	forward := automata.Trace{States: []string{"01", "02"}, Choices: []string{""}}
-	return automata.Bundle{SchemaVersion: automata.BundleVersion, RequestID: "fixture", AuthoritySHA256: strings.Repeat("a", 64), Status: "FOUND", Complete: true, ConclusionKind: "model_conditional_conclusion", Bits: 1, Display: automata.Display{Kind: "grid", Columns: 2, Rows: 1, Walls: []int{}}, Sources: run.SourceManifest{Sources: []run.Source{{ID: "source", File: "sources/s000.txt", SHA256: strings.Repeat("b", 64)}}}, Search: automata.Result{Forward: &forward}, ForwardVerified: true, RecoveryStatus: "NO_RETURN_IN_MODEL", Diagnostics: []string{}}
+	return automata.Bundle{SchemaVersion: automata.BundleVersion, RequestID: "fixture", AuthoritySHA256: strings.Repeat("a", 64), Status: automata.StatusFound, Complete: true, ConclusionKind: "model_conditional_conclusion", Bits: 1, Display: automata.Display{Kind: "grid", Columns: 2, Rows: 1, Walls: []int{}}, Sources: run.SourceManifest{Sources: []run.Source{{ID: "source", File: "sources/s000.txt", SHA256: strings.Repeat("b", 64)}}}, Search: automata.Result{Forward: &forward}, ForwardVerified: true, RecoveryStatus: automata.RecoveryNoReturnInModel, Diagnostics: []string{}}
 }
 
 func TestAutomatonViewerIsSelfContained(t *testing.T) {

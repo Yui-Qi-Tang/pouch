@@ -21,13 +21,13 @@ type Receipt struct {
 	RequestID       string `json:"request_id"`
 	AuthoritySHA256 string `json:"authority_sha256"`
 	BundleSHA256    string `json:"bundle_sha256"`
-	Status          string `json:"status"`
+	Status          Status `json:"status"`
 	Complete        bool   `json:"complete"`
 	// Nil when there is no forward run.
-	ForwardCost    *int   `json:"forward_cost"`
-	RecoveryStatus string `json:"recovery_status"`
-	ReturnSteps    *int   `json:"return_steps"`
-	Reason         string `json:"reason,omitempty"`
+	ForwardCost    *int           `json:"forward_cost"`
+	RecoveryStatus RecoveryStatus `json:"recovery_status"`
+	ReturnSteps    *int           `json:"return_steps"`
+	Reason         Reason         `json:"reason,omitempty"`
 	// True when walking the only run confirmed the length claims. False when
 	// they rest on the recorded verified queries, as with choices.
 	WalkChecked bool `json:"walk_checked"`
@@ -57,7 +57,7 @@ func Verify(ctx context.Context, a *Authority, expected, requestID string, raw [
 	}
 	recomputed, err := Certify(ctx, a, expected, saved.Sources, saved.Search)
 	var rejection *validation.Rejection
-	if recomputed.Status == "REJECTED" || errors.As(err, &rejection) {
+	if recomputed.Status == StatusRejected || errors.As(err, &rejection) {
 		return Receipt{}, reject("BUNDLE_CLAIM_REJECTED")
 	}
 	if err != nil {

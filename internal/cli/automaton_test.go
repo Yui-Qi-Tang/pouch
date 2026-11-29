@@ -71,7 +71,7 @@ func TestSolveAutomatonWithPinnedTools(t *testing.T) {
 	if err := json.Unmarshal(raw, &bundle); err != nil {
 		t.Fatal(err)
 	}
-	if bundle.Status != "FOUND" || !bundle.ForwardVerified || bundle.RecoveryStatus != "NO_RETURN_IN_MODEL" || !bundle.Complete {
+	if bundle.Status != automata.StatusFound || !bundle.ForwardVerified || bundle.RecoveryStatus != automata.RecoveryNoReturnInModel || !bundle.Complete {
 		t.Fatalf("%+v", bundle)
 	}
 }
@@ -97,7 +97,7 @@ func TestSolveAutomatonDiscardSATProof(t *testing.T) {
 	if err := json.Unmarshal(raw, &bundle); err != nil {
 		t.Fatal(err)
 	}
-	if bundle.Status != "FOUND" || !bundle.ForwardVerified || !bundle.Complete || !slices.Contains(bundle.Diagnostics, "SAT_PROOFS_NOT_RETAINED") {
+	if bundle.Status != automata.StatusFound || !bundle.ForwardVerified || !bundle.Complete || !slices.Contains(bundle.Diagnostics, "SAT_PROOFS_NOT_RETAINED") {
 		t.Fatalf("%+v", bundle)
 	}
 	var manifest struct {
@@ -125,12 +125,12 @@ func TestSolveAutomatonDiscardSATProof(t *testing.T) {
 	for _, q := range bundle.Search.Queries {
 		_, statErr := os.Stat(filepath.Join(result, "solver", q.ID, "proof.drat"))
 		switch q.Status {
-		case "SAT":
+		case planning.SolveSAT:
 			sawSAT = true
 			if statErr == nil || listed["solver/"+q.ID+"/proof.drat"] {
 				t.Fatalf("SAT query %s kept a proof", q.ID)
 			}
-		case "UNSAT":
+		case planning.SolveUNSAT:
 			sawUNSAT = true
 			if statErr != nil || !listed["solver/"+q.ID+"/proof.drat"] {
 				t.Fatalf("UNSAT query %s lost its proof", q.ID)
@@ -174,8 +174,10 @@ func TestSolveAutomatonProofLimit(t *testing.T) {
 	solver, solverHash := pinnedTool(t, "printf '1 0\\n' > proof.drat; echo 's UNSATISFIABLE'; exit 20")
 	checker, checkerHash := pinnedTool(t, "echo 's VERIFIED'; exit 0")
 	for _, tc := range []struct {
-		limit, status, err string
-	}{{"3", "INCONCLUSIVE", "resolver limit exceeded: proof size"}, {"4", "NO_PATH_WITHIN_BOUND", ""}} {
+		limit  string
+		status automata.SearchStatus
+		err    string
+	}{{"3", automata.SearchInconclusive, "resolver limit exceeded: proof size"}, {"4", automata.SearchNoPathWithinBound, ""}} {
 		dir, digest := automatonInputs(t)
 		result := filepath.Join(dir, "result")
 		var out, errs bytes.Buffer
@@ -228,8 +230,8 @@ func TestAutomatonVerifyExitCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queries := []planning.Query{{Direction: "forward", Horizon: 0, Status: "UNSAT", Verified: true}, {Direction: "forward", Horizon: 1, Status: "SAT", Verified: true}, {Direction: "return", Horizon: 0, Status: "UNSAT", Verified: true}, {Direction: "return", Horizon: 1, Status: "UNSAT", Verified: true}}
-	result := automata.Result{Policy: "shortest-run/" + automaton.Profile, Options: automata.Options{MaxOrbitSteps: 10}, ForwardLimit: 1, ReturnLimit: 1, Deterministic: true, Forward: &automata.Trace{States: []string{"01", "03"}, Choices: []string{""}}, Return: &automata.Return{Status: "NO_RETURN_WITHIN_BOUND", QueryIDs: []string{}}, Queries: queries, ForwardComplete: true, Complete: true, Status: "FOUND"}
+	queries := []planning.Query{{Direction: planning.DirectionForward, Horizon: 0, Status: planning.SolveUNSAT, Verified: true}, {Direction: planning.DirectionForward, Horizon: 1, Status: planning.SolveSAT, Verified: true}, {Direction: planning.DirectionReturn, Horizon: 0, Status: planning.SolveUNSAT, Verified: true}, {Direction: planning.DirectionReturn, Horizon: 1, Status: planning.SolveUNSAT, Verified: true}}
+	result := automata.Result{Policy: "shortest-run/" + automaton.Profile, Options: automata.Options{MaxOrbitSteps: 10}, ForwardLimit: 1, ReturnLimit: 1, Deterministic: true, Forward: &automata.Trace{States: []string{"01", "03"}, Choices: []string{""}}, Return: &automata.Return{Status: automata.ReturnNoneWithinBound, QueryIDs: []string{}}, Queries: queries, ForwardComplete: true, Complete: true, Status: automata.SearchFound}
 	bundle, err := automata.Certify(context.Background(), a, digest, run.SourceManifest{AuthoritySHA256: digest, RequestID: "merge", Sources: []run.Source{}}, result)
 	if err != nil {
 		t.Fatal(err)

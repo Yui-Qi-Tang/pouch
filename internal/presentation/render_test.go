@@ -19,12 +19,12 @@ func sampleBundle() run.Bundle {
 	trace := validation.Trace{States: []validation.State{{"mode": "before"}, {"mode": "after"}}, Actions: []string{"apply"}, ClaimShortest: true}
 	ret := validation.Trace{States: []validation.State{{"mode": "after"}, {"mode": "before"}}, Actions: []string{"restore"}, ClaimShortest: true}
 	return run.Bundle{
-		SchemaVersion: "pouch-bundle/v1", ProjectVersion: "test", RequestID: "fixture", AuthoritySHA256: strings.Repeat("a", 64), Status: "FOUND", Complete: true, ConclusionKind: "model_conditional_conclusion",
+		SchemaVersion: "pouch-bundle/v1", ProjectVersion: "test", RequestID: "fixture", AuthoritySHA256: strings.Repeat("a", 64), Status: run.StatusFound, Complete: true, ConclusionKind: "model_conditional_conclusion",
 		Contract:      validation.Contract{SchemaVersion: validation.Version, RequestID: "fixture", SourceBinding: map[string]string{"source": strings.Repeat("b", 64)}, Assumptions: map[string]string{"scope": "declared model"}, Model: validation.Model{Fields: map[string][]string{"mode": {"before", "after"}}, Forbidden: []validation.State{}, Actions: []validation.Action{{ID: "apply", Guard: validation.State{"mode": "before"}, Effect: validation.State{"mode": "after"}, Frame: []string{}}}}, Start: validation.State{"mode": "before"}, Goal: validation.State{"mode": "after"}, Baseline: validation.State{"mode": "before"}, ForwardLimit: 2, ReturnLimit: 2},
 		Sources:       run.SourceManifest{SchemaVersion: "pouch-sources/v1", RequestID: "fixture", Sources: []run.Source{{ID: "source", File: "sources/s000.txt", SHA256: strings.Repeat("b", 64)}}},
 		EvidenceScope: "selected records; original relationships unknown",
-		Search:        planning.Result{Policy: "simple-first-hit/action-sequence", Forward: []planning.Path{{ID: "p000000", Trace: trace, QueryID: "q000001", ReturnIndex: 0}}, Returns: []planning.Return{{Endpoint: trace.States[1], Status: "RETURN_FOUND", Trace: &ret}}, Queries: []planning.Query{{ID: "q000001", Status: "SAT", Verified: true}}, ForwardComplete: true, Complete: true, Matrix: planning.Matrix{Fields: []string{"mode"}, ActionIDs: []string{"apply"}, Coordinates: []planning.Coordinate{{Field: "mode", Value: "before"}, {Field: "mode", Value: "after"}}, Guard: [][]int{{1, 0}}, Effect: [][]int{{0, 1}}, Frame: [][]int{{0}}}},
-		Paths:         []run.PathResult{{ID: "p000000", ForwardVerified: true, RecoveryStatus: "RETURN_VERIFIED", Return: &ret, PackageFile: "packages/p000000.json"}}, Diagnostics: []string{},
+		Search:        planning.Result{Policy: "simple-first-hit/action-sequence", Forward: []planning.Path{{ID: "p000000", Trace: trace, QueryID: "q000001", ReturnIndex: 0}}, Returns: []planning.Return{{Endpoint: trace.States[1], Status: planning.ReturnFound, Trace: &ret}}, Queries: []planning.Query{{ID: "q000001", Status: planning.SolveSAT, Verified: true}}, ForwardComplete: true, Complete: true, Matrix: planning.Matrix{Fields: []string{"mode"}, ActionIDs: []string{"apply"}, Coordinates: []planning.Coordinate{{Field: "mode", Value: "before"}, {Field: "mode", Value: "after"}}, Guard: [][]int{{1, 0}}, Effect: [][]int{{0, 1}}, Frame: [][]int{{0}}}},
+		Paths:         []run.PathResult{{ID: "p000000", ForwardVerified: true, RecoveryStatus: run.RecoveryReturnVerified, Return: &ret, PackageFile: "packages/p000000.json"}}, Diagnostics: []string{},
 	}
 }
 
@@ -84,7 +84,7 @@ func TestDescribeReturnUsesCompleteEndpointAndBaseline(t *testing.T) {
 	b.Contract.Baseline["checkpoint"] = "retained"
 	end := validation.State{"mode": "after", "checkpoint": "consumed"}
 	b.Search.Forward[0].Trace.States[1] = end
-	b.Paths[0].Receipt = &validation.Receipt{ForwardCost: 1, ReturnKind: "return", ReturnCost: 2}
+	b.Paths[0].Receipt = &validation.Receipt{ForwardCost: 1, ReturnKind: validation.ReturnKindReturn, ReturnCost: 2}
 	b.Contract.Model.Actions = append(b.Contract.Model.Actions, validation.Action{ID: "restore"})
 	b.Contract.Assumptions["complete_original_declaration"] = `{"assumptions":[{"id":"S1","kind":"scenario_assumption","statement":"Only model checkpoint restoration is declared."},{"id":"F1","kind":"scope_limit","statement":"Forward-only assumption."}],"actions":[{"id":"restore","basis":["S1"]},{"id":"apply","basis":["F1"]}]}`
 	d := describeBundle(b).Paths["p000000"]
@@ -103,20 +103,20 @@ func TestDescribeReturnUsesCompleteEndpointAndBaseline(t *testing.T) {
 }
 
 func TestDescribeReturnCostDoesNotTurnMissingOrNoReturnIntoZero(t *testing.T) {
-	for _, status := range []string{"UNKNOWN", "NO_RETURN_IN_MODEL", "RETURN_VERIFIED"} {
-		t.Run(status, func(t *testing.T) {
+	for _, status := range []run.RecoveryStatus{run.RecoveryUnknown, run.RecoveryNoReturnInModel, run.RecoveryReturnVerified} {
+		t.Run(string(status), func(t *testing.T) {
 			b := sampleBundle()
 			b.Paths[0].RecoveryStatus = status
 			if d := describeBundle(b).Paths["p000000"]; d.ForwardCost != nil || d.ReturnCost != nil {
 				t.Fatal("missing receipt became a certified cost")
 			}
-			b.Paths[0].Receipt = &validation.Receipt{ForwardCost: 1, ReturnKind: "no_return"}
+			b.Paths[0].Receipt = &validation.Receipt{ForwardCost: 1, ReturnKind: validation.ReturnKindNoReturn}
 			if describeBundle(b).Paths["p000000"].ReturnCost != nil {
 				t.Fatal("no-return receipt became zero-cost recovery")
 			}
-			b.Paths[0].Receipt.ReturnKind = "return"
+			b.Paths[0].Receipt.ReturnKind = validation.ReturnKindReturn
 			d := describeBundle(b).Paths["p000000"]
-			if status == "RETURN_VERIFIED" {
+			if status == run.RecoveryReturnVerified {
 				if d.ReturnCost == nil || *d.ReturnCost != 0 {
 					t.Fatal("a recorded zero-operation return was hidden")
 				}
@@ -203,7 +203,7 @@ func TestRenderRejectsNonPortableLinks(t *testing.T) {
 func TestRenderEmptyAndIncompleteResults(t *testing.T) {
 	b := sampleBundle()
 	b.Complete = false
-	b.Status = "INCONCLUSIVE"
+	b.Status = run.StatusInconclusive
 	b.Search.Forward = nil
 	b.Search.ForwardComplete = false
 	b.Paths = nil
@@ -215,7 +215,7 @@ func TestRenderEmptyAndIncompleteResults(t *testing.T) {
 	if err := json.Unmarshal(embeddedJSON(t, out.String()), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Complete || got.Status != "INCONCLUSIVE" || got.Search.ForwardComplete {
+	if got.Complete || got.Status != run.StatusInconclusive || got.Search.ForwardComplete {
 		t.Fatal("viewer upgraded an incomplete result")
 	}
 	for _, notice := range []string{"is incomplete; additional paths may exist.", "No checked trace is available", "No forward witness was found"} {

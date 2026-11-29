@@ -46,7 +46,7 @@ func fixture(t *testing.T) (run.Inputs, validation.Package, historicalFiles) {
 		return validation.Trace{States: old.States, Actions: old.Actions, ClaimShortest: true}
 	}
 	ret := trace("return")
-	pkg := validation.Package{SchemaVersion: validation.Version, RequestID: c.RequestID, AuthoritySHA256: validation.Digest(raw), SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: trace("forward"), ReturnKind: "return", Return: &ret, ClosedStates: []validation.State{}}
+	pkg := validation.Package{SchemaVersion: validation.Version, RequestID: c.RequestID, AuthoritySHA256: validation.Digest(raw), SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: trace("forward"), ReturnKind: validation.ReturnKindReturn, Return: &ret, ClosedStates: []validation.State{}}
 	var history historicalFiles
 	if err := json.Unmarshal(in.Content[sourcePrefix+"materializer"], &history); err != nil {
 		t.Fatal(err)

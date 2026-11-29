@@ -26,9 +26,9 @@ func (s truthSolver) Solve(_ context.Context, _ string, c sat.CNF) (planning.Sol
 	}
 	values, ok := solveTruth(c.Clauses, map[int]bool{}, len(c.Variables))
 	if !ok {
-		return planning.SolveResult{Status: "UNSAT", Verified: true}, nil
+		return planning.SolveResult{Status: planning.SolveUNSAT, Verified: true}, nil
 	}
-	return planning.SolveResult{Status: "SAT", Verified: true, Assignment: values}, nil
+	return planning.SolveResult{Status: planning.SolveSAT, Verified: true, Assignment: values}, nil
 }
 
 func solveTruth(clauses [][]int, values map[int]bool, n int) (map[int]bool, bool) {
@@ -155,7 +155,7 @@ func TestReturnCostMatchesOrbit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !result.Deterministic || len(result.Forward.Choices) != k || b.ReturnSteps == nil || *b.ReturnSteps != cycle-k || b.RecoveryStatus != "RETURN_VERIFIED" || !b.Complete || b.Status != "FOUND" {
+			if !result.Deterministic || len(result.Forward.Choices) != k || b.ReturnSteps == nil || *b.ReturnSteps != cycle-k || b.RecoveryStatus != RecoveryReturnVerified || !b.Complete || b.Status != StatusFound {
 				t.Fatalf("L=%d k=%d: %+v %+v", cycle, k, result, b)
 			}
 		}
@@ -176,7 +176,7 @@ func TestReturnBeyondBoundIsNotImpossible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Return.Status != "NO_RETURN_WITHIN_BOUND" || b.RecoveryStatus != "UNKNOWN" || b.Reason != "RETURN_EXISTS_BEYOND_SEARCH_BOUND" || b.ReturnSteps == nil || b.Complete {
+	if result.Return.Status != ReturnNoneWithinBound || b.RecoveryStatus != RecoveryUnknown || b.Reason != ReasonReturnExistsBeyondSearchBound || b.ReturnSteps == nil || b.Complete {
 		t.Fatalf("%+v", b)
 	}
 }
@@ -198,7 +198,7 @@ func TestIrreversibleRuleProvesNoReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Forward.Choices) != 1 || result.Return.Status != "NO_RETURN_WITHIN_BOUND" || b.RecoveryStatus != "NO_RETURN_IN_MODEL" || !b.Complete {
+	if len(result.Forward.Choices) != 1 || result.Return.Status != ReturnNoneWithinBound || b.RecoveryStatus != RecoveryNoReturnInModel || !b.Complete {
 		t.Fatalf("%+v", b)
 	}
 }
@@ -213,7 +213,7 @@ func TestUnreachableGoal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != "NO_PATH_WITHIN_BOUND" || b.Status != "NO_PATH_IN_MODEL" || !b.Complete || b.ForwardVerified {
+	if result.Status != SearchNoPathWithinBound || b.Status != StatusNoPathInModel || !b.Complete || b.ForwardVerified {
 		t.Fatalf("%+v", b)
 	}
 }
@@ -229,7 +229,7 @@ func TestOrbitLimitLeavesRecoveryUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.RecoveryStatus != "UNKNOWN" || b.Reason != "ORBIT_NOT_CLOSED" || b.Complete {
+	if b.RecoveryStatus != RecoveryUnknown || b.Reason != ReasonOrbitNotClosed || b.Complete {
 		t.Fatalf("%+v", b)
 	}
 }
@@ -252,7 +252,7 @@ func TestChoicesGiveOnlyAWitness(t *testing.T) {
 	if result.Deterministic || !b.ForwardVerified {
 		t.Fatalf("%+v", b)
 	}
-	if b.RecoveryStatus == "NO_RETURN_IN_MODEL" {
+	if b.RecoveryStatus == RecoveryNoReturnInModel {
 		t.Fatal("a bounded search with choices proved no return")
 	}
 }
@@ -275,11 +275,11 @@ func TestSearchBudgetsAreInconclusive(t *testing.T) {
 		"literals":  {Options{MaxLiterals: 1}, planning.ErrEncodingLimit},
 	} {
 		result, err := Search(context.Background(), a, truthSolver{}, c.opts)
-		if !errors.Is(err, c.want) || result.Complete || result.Status != "INCONCLUSIVE" {
+		if !errors.Is(err, c.want) || result.Complete || result.Status != SearchInconclusive {
 			t.Fatalf("%s: %+v %v", name, result, err)
 		}
 		b, err := Certify(context.Background(), a, strings.Repeat("a", 64), run.SourceManifest{}, result)
-		if err != nil || b.Complete || b.Status != "INCONCLUSIVE" {
+		if err != nil || b.Complete || b.Status != StatusInconclusive {
 			t.Fatalf("%s: %+v %v", name, b, err)
 		}
 	}
@@ -299,7 +299,7 @@ func TestCertifyRejectsFalseClaims(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	check := func(name string, r Result) {
 		t.Helper()
-		if b, err := Certify(context.Background(), a, digest, run.SourceManifest{}, r); err == nil || b.Status != "REJECTED" {
+		if b, err := Certify(context.Background(), a, digest, run.SourceManifest{}, r); err == nil || b.Status != StatusRejected {
 			t.Fatalf("%s accepted: %+v", name, b)
 		}
 	}
@@ -311,10 +311,10 @@ func TestCertifyRejectsFalseClaims(t *testing.T) {
 	check("tampered state", bad)
 	bad = honest
 	bad.Forward, bad.Return = nil, nil
-	bad.Status = "NO_PATH_WITHIN_BOUND"
+	bad.Status = SearchNoPathWithinBound
 	check("false forward exhaustion", bad)
 	bad = honest
-	bad.Return = &Return{Status: "NO_RETURN_WITHIN_BOUND", QueryIDs: []string{}}
+	bad.Return = &Return{Status: ReturnNoneWithinBound, QueryIDs: []string{}}
 	check("false return exhaustion", bad)
 	bad = honest
 	loop := *honest.Forward
@@ -327,7 +327,7 @@ func TestCertifyRejectsFalseClaims(t *testing.T) {
 func TestSearchStopsOnSolverFailure(t *testing.T) {
 	_, a := prepare(t, testSpec(Lattice{Rule: "hpp", Width: 2, Height: 2, Walls: []int{}}, make(automaton.State, 16)))
 	result, err := Search(context.Background(), a, failing{}, Options{})
-	if err == nil || result.Status != "INCONCLUSIVE" || len(result.Queries) != 1 || result.Queries[0].Error == "" {
+	if err == nil || result.Status != SearchInconclusive || len(result.Queries) != 1 || result.Queries[0].Error == "" {
 		t.Fatalf("%+v %v", result, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -340,7 +340,7 @@ func TestSearchStopsOnSolverFailure(t *testing.T) {
 type failing struct{}
 
 func (failing) Solve(context.Context, string, sat.CNF) (planning.SolveResult, error) {
-	return planning.SolveResult{Status: "INCONCLUSIVE"}, errors.New("tool execution failed")
+	return planning.SolveResult{Status: planning.SolveInconclusive}, errors.New("tool execution failed")
 }
 
 // reachable returns the shortest step count from start to every state, trying
@@ -409,12 +409,12 @@ func TestSearchWithChoicesMatchesExhaustiveReachability(t *testing.T) {
 		switch {
 		case found:
 			returned++
-			if b.ReturnSteps == nil || *b.ReturnSteps != back || b.RecoveryStatus != "RETURN_VERIFIED" {
+			if b.ReturnSteps == nil || *b.ReturnSteps != back || b.RecoveryStatus != RecoveryReturnVerified {
 				t.Fatalf("return: want %d, got %+v", back, b)
 			}
 		default:
 			missing++
-			if result.Return.Status != "NO_RETURN_WITHIN_BOUND" || b.RecoveryStatus != "UNKNOWN" || b.Reason != "CHOICES_NOT_ENUMERATED" {
+			if result.Return.Status != ReturnNoneWithinBound || b.RecoveryStatus != RecoveryUnknown || b.Reason != ReasonChoicesNotEnumerated {
 				t.Fatalf("no return: got %+v", b)
 			}
 		}

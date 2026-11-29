@@ -75,6 +75,14 @@ type Trace struct {
 	ClaimShortest bool     `json:"claim_shortest"`
 }
 
+// ReturnKind selects the recovery certificate a package carries.
+type ReturnKind string
+
+const (
+	ReturnKindReturn   ReturnKind = "return"
+	ReturnKindNoReturn ReturnKind = "no_return"
+)
+
 // Package is a typed path/closure certificate, not a CNF or DRAT proof.
 // No-return requires the complete forward-reachable closure from the endpoint.
 type Package struct {
@@ -84,26 +92,26 @@ type Package struct {
 	SourceBinding   map[string]string `json:"source_binding"`
 	Assumptions     map[string]string `json:"assumptions"`
 	Forward         Trace             `json:"forward"`
-	ReturnKind      string            `json:"return_kind"`
+	ReturnKind      ReturnKind        `json:"return_kind"`
 	Return          *Trace            `json:"return"`
 	ClosedStates    []State           `json:"closed_states"`
 }
 
 // Receipt is a conditional model conclusion. It never authorizes admission.
 type Receipt struct {
-	SchemaVersion    string `json:"schema_version"`
-	RequestID        string `json:"request_id"`
-	AuthoritySHA256  string `json:"authority_sha256"`
-	PackageSHA256    string `json:"package_sha256"`
-	ConclusionKind   string `json:"conclusion_kind"`
-	ObservedFact     bool   `json:"observed_fact"`
-	NativeAHEReceipt bool   `json:"native_ahe_receipt"`
-	ForwardCost      int    `json:"forward_cost"`
-	ForwardShortest  int    `json:"forward_shortest"`
-	ReturnKind       string `json:"return_kind"`
-	ReturnCost       int    `json:"return_cost"`
-	ReturnShortest   int    `json:"return_shortest"`
-	ReachableStates  int    `json:"reachable_states"`
+	SchemaVersion    string     `json:"schema_version"`
+	RequestID        string     `json:"request_id"`
+	AuthoritySHA256  string     `json:"authority_sha256"`
+	PackageSHA256    string     `json:"package_sha256"`
+	ConclusionKind   string     `json:"conclusion_kind"`
+	ObservedFact     bool       `json:"observed_fact"`
+	NativeAHEReceipt bool       `json:"native_ahe_receipt"`
+	ForwardCost      int        `json:"forward_cost"`
+	ForwardShortest  int        `json:"forward_shortest"`
+	ReturnKind       ReturnKind `json:"return_kind"`
+	ReturnCost       int        `json:"return_cost"`
+	ReturnShortest   int        `json:"return_shortest"`
+	ReachableStates  int        `json:"reachable_states"`
 }
 
 // Authority owns a private decoded copy and is immutable after construction.
@@ -430,7 +438,7 @@ func (s *Session) Validate(ctx context.Context, requestID string, raw []byte) (R
 	returnShortest := back.shortest
 	returnCost := -1
 	switch p.ReturnKind {
-	case "return":
+	case ReturnKindReturn:
 		if p.Return == nil || len(p.ClosedStates) != 0 {
 			return receipt, reject("RETURN_CERTIFICATE_SHAPE")
 		}
@@ -441,7 +449,7 @@ func (s *Session) Validate(ctx context.Context, requestID string, raw []byte) (R
 		if p.Return.ClaimShortest && returnShortest != returnCost {
 			return receipt, reject("RETURN_NOT_SHORTEST")
 		}
-	case "no_return":
+	case ReturnKindNoReturn:
 		if len(p.ClosedStates) > maxReachedStates {
 			return receipt, reject("CLOSURE_BOUND")
 		}

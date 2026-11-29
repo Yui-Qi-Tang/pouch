@@ -264,9 +264,9 @@ func solve(ctx context.Context, args []string, out, errout io.Writer) int {
 		Paths            int    `json:"paths"`
 		Queries          int    `json:"queries"`
 		Bundle           string `json:"bundle"`
-	}{Status: bundle.Status, Complete: bundle.Complete, Paths: len(bundle.Paths), Queries: len(result.Queries), Bundle: "bundle.json"}
+	}{Status: string(bundle.Status), Complete: bundle.Complete, Paths: len(bundle.Paths), Queries: len(result.Queries), Bundle: "bundle.json"}
 	if governed {
-		summary.ModelStatus, summary.GovernanceStatus = bundle.Status, governance.After.Status
+		summary.ModelStatus, summary.GovernanceStatus = string(bundle.Status), governance.After.Status
 		if governanceErr != nil {
 			summary.Status = governance.After.Status
 			summary.Complete = false
@@ -282,7 +282,7 @@ func solve(ctx context.Context, args []string, out, errout io.Writer) int {
 	}
 	if certErr != nil {
 		fmt.Fprintln(errout, certErr)
-		if bundle.Status == "REJECTED" {
+		if bundle.Status == run.StatusRejected {
 			return 1
 		}
 		return 2

@@ -357,7 +357,7 @@ func TestNativePublication(t *testing.T) {
 				}
 				nativeWrite(t, filepath.Join(dir, fmt.Sprintf("p%06d.json", n)), map[string]any{"validation": p.Receipt(), "sources": p.Sources(), "pending": pending, "review": review, "approval": approval, "publication": publication})
 				total++
-				if p.Receipt().ReturnKind == "return" {
+				if p.Receipt().ReturnKind == validation.ReturnKindReturn {
 					returns++
 				} else {
 					noReturns++

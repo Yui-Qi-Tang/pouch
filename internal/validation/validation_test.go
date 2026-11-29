@@ -18,7 +18,7 @@ func fixture(t *testing.T) (Contract, Package) {
 	s0, s1, s2 := State{"x": "0"}, State{"x": "1"}, State{"x": "2"}
 	c := Contract{SchemaVersion: Version, RequestID: "q", SourceBinding: map[string]string{"canon-node:source": Digest([]byte("source"))}, Assumptions: map[string]string{"finite": "scenario_assumption"}, Model: Model{Fields: map[string][]string{"x": {"0", "1", "2"}}, Forbidden: []State{}, Actions: []Action{
 		{ID: "first", Guard: s0, Effect: s1, Frame: []string{}}, {ID: "second", Guard: s1, Effect: s2, Frame: []string{}}, {ID: "direct", Guard: s0, Effect: s2, Frame: []string{}}, {ID: "restore", Guard: s2, Effect: s0, Frame: []string{}}}}, Start: s0, Goal: s2, Baseline: s0, ForwardLimit: 2, ReturnLimit: 2}
-	p := Package{SchemaVersion: Version, RequestID: "q", SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: Trace{States: []State{s0, s2}, Actions: []string{"direct"}, ClaimShortest: true}, ReturnKind: "return", Return: &Trace{States: []State{s2, s0}, Actions: []string{"restore"}, ClaimShortest: true}, ClosedStates: []State{}}
+	p := Package{SchemaVersion: Version, RequestID: "q", SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: Trace{States: []State{s0, s2}, Actions: []string{"direct"}, ClaimShortest: true}, ReturnKind: ReturnKindReturn, Return: &Trace{States: []State{s2, s0}, Actions: []string{"restore"}, ClaimShortest: true}, ClosedStates: []State{}}
 	return c, p
 }
 func bytesOf(t *testing.T, v any) []byte {
@@ -69,7 +69,7 @@ func TestValidationCertificates(t *testing.T) {
 	t.Run("true no return", func(t *testing.T) {
 		c, p := fixture(t)
 		c.Model.Actions = c.Model.Actions[:3]
-		p.ReturnKind = "no_return"
+		p.ReturnKind = ReturnKindNoReturn
 		p.Return = nil
 		p.ClosedStates = []State{{"x": "2"}}
 		a := bind(t, c, &p)
@@ -84,7 +84,7 @@ func TestValidationCertificates(t *testing.T) {
 	t.Run("short horizon is not no return", func(t *testing.T) {
 		c, p := fixture(t)
 		c.ReturnLimit = 0
-		p.ReturnKind = "no_return"
+		p.ReturnKind = ReturnKindNoReturn
 		p.Return = nil
 		p.ClosedStates = []State{{"x": "2"}}
 		a := bind(t, c, &p)
@@ -316,7 +316,7 @@ func TestReachedStateBudget(t *testing.T) {
 	}
 	next := maps.Clone(c.Start)
 	next["f00"] = "1"
-	p := Package{SchemaVersion: Version, RequestID: c.RequestID, AuthoritySHA256: Digest(raw), SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: Trace{States: []State{c.Start, next}, Actions: []string{"f00-0"}}, ReturnKind: "no_return", ClosedStates: []State{}}
+	p := Package{SchemaVersion: Version, RequestID: c.RequestID, AuthoritySHA256: Digest(raw), SourceBinding: c.SourceBinding, Assumptions: c.Assumptions, Forward: Trace{States: []State{c.Start, next}, Actions: []string{"f00-0"}}, ReturnKind: ReturnKindNoReturn, ClosedStates: []State{}}
 	_, e = a.Validate(t.Context(), c.RequestID, bytesOf(t, p))
 	var rejection *Rejection
 	if !errors.Is(e, ErrStateBudget) || errors.As(e, &rejection) {
@@ -366,7 +366,7 @@ func TestRecordedPackagesKeepReceipts(t *testing.T) {
 func TestSessionMatchesValidate(t *testing.T) {
 	c, p := fixture(t)
 	c.Model.Actions = c.Model.Actions[:3]
-	p.ReturnKind, p.Return, p.ClosedStates = "no_return", nil, []State{{"x": "2"}}
+	p.ReturnKind, p.Return, p.ClosedStates = ReturnKindNoReturn, nil, []State{{"x": "2"}}
 	a := bind(t, c, &p)
 	s := a.NewSession()
 	check := func(p Package) {

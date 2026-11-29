@@ -74,13 +74,16 @@ func New(c Config) (*Runner, error) {
 // reporting verification. The assignment is returned only after both checks
 // pass, because Calx also reports one that failed the model check.
 func (r *Runner) Solve(ctx context.Context, id string, cnf calxsat.CNF) (planning.SolveResult, error) {
-	result := planning.SolveResult{Status: "INCONCLUSIVE", Artifacts: []planning.Artifact{}}
+	result := planning.SolveResult{Status: planning.SolveInconclusive, Artifacts: []planning.Artifact{}}
 	solved, err := r.tools.Solve(ctx, id, cnf)
 	for _, a := range solved.Artifacts {
 		result.Artifacts = append(result.Artifacts, planning.Artifact{ID: a.ID, SHA256: a.Digest.String(), Bytes: a.Bytes})
 	}
-	if solved.Status == calxsat.SAT || solved.Status == calxsat.UNSAT {
-		result.Status = string(solved.Status)
+	switch solved.Status {
+	case calxsat.SAT:
+		result.Status = planning.SolveSAT
+	case calxsat.UNSAT:
+		result.Status = planning.SolveUNSAT
 	}
 	if err != nil {
 		return result, portable(err)

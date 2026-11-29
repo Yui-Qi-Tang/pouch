@@ -15,19 +15,50 @@ import (
 	"github.com/Yui-Qi-Tang/pouch/internal/validation"
 )
 
+// Status is a certification outcome, distinct from planning.SearchStatus.
+type Status string
+
+const (
+	StatusFound             Status = "FOUND"
+	StatusNoPathWithinBound Status = "NO_PATH_WITHIN_BOUND"
+	StatusNoPathInModel     Status = "NO_PATH_IN_MODEL"
+	StatusInconclusive      Status = "INCONCLUSIVE"
+	StatusRejected          Status = "REJECTED"
+)
+
+// RecoveryStatus is a path's certified recovery conclusion.
+type RecoveryStatus string
+
+const (
+	RecoveryReturnVerified  RecoveryStatus = "RETURN_VERIFIED"
+	RecoveryNoReturnInModel RecoveryStatus = "NO_RETURN_IN_MODEL"
+	RecoveryUnknown         RecoveryStatus = "UNKNOWN"
+)
+
+// Reason explains an UNKNOWN recovery.
+type Reason string
+
+const (
+	ReasonStateBudgetExhausted          Reason = "STATE_BUDGET_EXHAUSTED"
+	ReasonReturnExistsBeyondSearchBound Reason = "RETURN_EXISTS_BEYOND_SEARCH_BOUND"
+	ReasonReturnSearchIncomplete        Reason = "RETURN_SEARCH_INCOMPLETE"
+	ReasonReturnSearchNotCompleted      Reason = "RETURN_SEARCH_NOT_COMPLETED"
+	ReasonPackageSizeLimit              Reason = "PACKAGE_SIZE_LIMIT"
+)
+
 // PathResult binds a separately checked recovery conclusion to a forward path.
 type PathResult struct {
 	ID              string `json:"id"`
 	ForwardVerified bool   `json:"forward_verified"`
 	// RETURN_VERIFIED, NO_RETURN_IN_MODEL, or UNKNOWN; require Receipt for
 	// acceptance.
-	RecoveryStatus string              `json:"recovery_status"`
+	RecoveryStatus RecoveryStatus      `json:"recovery_status"`
 	Return         *validation.Trace   `json:"return"`
 	PackageFile    string              `json:"package_file,omitempty"`
 	Receipt        *validation.Receipt `json:"receipt"`
 	ClosureFile    string              `json:"closure_file,omitempty"`
 	// Unknown-recovery explanation; see README.md.
-	Reason string `json:"reason,omitempty"`
+	Reason Reason `json:"reason,omitempty"`
 }
 
 // Bundle is shared by JSON consumers and the offline HTML renderer.
@@ -41,7 +72,7 @@ type Bundle struct {
 	AuthoritySHA256 string `json:"authority_sha256"`
 	// FOUND, NO_PATH_WITHIN_BOUND, NO_PATH_IN_MODEL, INCONCLUSIVE, or
 	// REJECTED.
-	Status string `json:"status"`
+	Status Status `json:"status"`
 	// Search, set comparison and per-path recovery certification finished.
 	Complete bool `json:"complete"`
 	// model_conditional_conclusion.
@@ -63,7 +94,7 @@ type Bundle struct {
 // OutputDir must already be a fresh application-owned directory.
 func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir string) (Bundle, error) {
 	c := in.Authority.Contract()
-	b := Bundle{SchemaVersion: "pouch-bundle/v1", ProjectVersion: "0.1.0-dev", RequestID: c.RequestID, AuthoritySHA256: validation.Digest(in.AuthorityRaw), Status: "INCONCLUSIVE", ConclusionKind: "model_conditional_conclusion", Contract: c, Sources: in.Sources, Search: result, Paths: []PathResult{}, Diagnostics: []string{}, EvidenceScope: "selected source records; graph topology not supplied"}
+	b := Bundle{SchemaVersion: "pouch-bundle/v1", ProjectVersion: "0.1.0-dev", RequestID: c.RequestID, AuthoritySHA256: validation.Digest(in.AuthorityRaw), Status: StatusInconclusive, ConclusionKind: "model_conditional_conclusion", Contract: c, Sources: in.Sources, Search: result, Paths: []PathResult{}, Diagnostics: []string{}, EvidenceScope: "selected source records; graph topology not supplied"}
 	traces := make([]validation.Trace, len(result.Forward))
 	for i, p := range result.Forward {
 		traces[i] = p.Trace
@@ -76,12 +107,12 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		b.Diagnostics = append(b.Diagnostics, "REFERENCE_SET_INCOMPLETE")
 	}
 	if result.ForwardComplete && check.Complete && !check.Matches {
-		b.Status = "REJECTED"
+		b.Status = StatusRejected
 		b.Diagnostics = append(b.Diagnostics, "PATH_SET_MISMATCH")
 		return b, errors.New("search path set mismatch")
 	}
 	if check.Duplicates > 0 || check.Extra > 0 {
-		b.Status = "REJECTED"
+		b.Status = StatusRejected
 		return b, errors.New("duplicate or extra forward path")
 	}
 	complete := result.Complete && check.Complete && check.Matches && setErr == nil
@@ -96,19 +127,19 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		complete = false
 	}
 	for _, path := range result.Forward {
-		pr := PathResult{ID: path.ID, RecoveryStatus: "UNKNOWN"}
+		pr := PathResult{ID: path.ID, RecoveryStatus: RecoveryUnknown}
 		end, err := in.Authority.ReplayForward(ctx, path.Trace)
 		if err != nil {
 			markRejection(&b, err)
 			return b, err
 		}
 		if reachErr == nil && path.Trace.ClaimShortest && forwardReach.Shortest != len(path.Trace.Actions) {
-			b.Status = "REJECTED"
+			b.Status = StatusRejected
 			return b, errors.New("false shortest forward claim")
 		}
 		pr.ForwardVerified = true
 		if reachErr != nil {
-			pr.Reason = "STATE_BUDGET_EXHAUSTED"
+			pr.Reason = ReasonStateBudgetExhausted
 			b.Paths = append(b.Paths, pr)
 			continue
 		}
@@ -131,40 +162,40 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 		if path.ReturnIndex >= 0 && path.ReturnIndex < len(result.Returns) {
 			ret := result.Returns[path.ReturnIndex]
 			if !maps.Equal(ret.Endpoint, end) {
-				b.Status = "REJECTED"
+				b.Status = StatusRejected
 				return b, errors.New("return endpoint mismatch")
 			}
 			switch ret.Status {
-			case "RETURN_FOUND":
+			case planning.ReturnFound:
 				if ret.Trace == nil {
-					b.Status = "REJECTED"
+					b.Status = StatusRejected
 					return b, errors.New("return witness missing")
 				}
-				pkg.ReturnKind = "return"
+				pkg.ReturnKind = validation.ReturnKindReturn
 				pkg.Return = ret.Trace
 				pr.Return = ret.Trace
-				pr.RecoveryStatus = "RETURN_VERIFIED"
-			case "NO_RETURN_WITHIN_BOUND":
+				pr.RecoveryStatus = RecoveryReturnVerified
+			case planning.ReturnNoneWithinBound:
 				if !ret.CompleteWithinBound {
-					b.Status = "REJECTED"
+					b.Status = StatusRejected
 					return b, errors.New("bounded return exhaustion missing")
 				}
 				if closure.Witness == nil {
-					pkg.ReturnKind = "no_return"
+					pkg.ReturnKind = validation.ReturnKindNoReturn
 					pkg.ClosedStates = closure.States
-					pr.RecoveryStatus = "NO_RETURN_IN_MODEL"
+					pr.RecoveryStatus = RecoveryNoReturnInModel
 					pr.ClosureFile = "closures/" + path.ID + ".json"
 					if err := writeJSON(outputDir, pr.ClosureFile, closure); err != nil {
 						return b, err
 					}
 				} else {
-					pr.Reason = "RETURN_EXISTS_BEYOND_SEARCH_BOUND"
+					pr.Reason = ReasonReturnExistsBeyondSearchBound
 				}
 			default:
-				pr.Reason = "RETURN_SEARCH_INCOMPLETE"
+				pr.Reason = ReasonReturnSearchIncomplete
 			}
 		} else {
-			pr.Reason = "RETURN_SEARCH_NOT_COMPLETED"
+			pr.Reason = ReasonReturnSearchNotCompleted
 		}
 		if pkg.ReturnKind != "" {
 			raw, err := json.MarshalIndent(pkg, "", "  ")
@@ -174,7 +205,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 			raw = append(raw, '\n')
 			if len(raw) > validation.MaxBytes {
 				complete = false
-				pr.RecoveryStatus, pr.Return, pr.Reason = "UNKNOWN", nil, "PACKAGE_SIZE_LIMIT"
+				pr.RecoveryStatus, pr.Return, pr.Reason = RecoveryUnknown, nil, ReasonPackageSizeLimit
 				b.Paths = append(b.Paths, pr)
 				continue
 			}
@@ -195,15 +226,15 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 	}
 	b.Complete = complete
 	if len(result.Forward) > 0 {
-		b.Status = "FOUND"
+		b.Status = StatusFound
 	} else if result.ForwardComplete && check.Complete && check.Matches && reachErr == nil {
 		if forwardReach.Witness == nil {
-			b.Status = "NO_PATH_IN_MODEL"
+			b.Status = StatusNoPathInModel
 			if err := writeJSON(outputDir, "forward-closure.json", forwardReach); err != nil {
 				return b, err
 			}
 		} else {
-			b.Status = "NO_PATH_WITHIN_BOUND"
+			b.Status = StatusNoPathWithinBound
 		}
 	}
 	if !complete {
@@ -216,7 +247,7 @@ func Certify(ctx context.Context, in Inputs, result planning.Result, outputDir s
 func markRejection(b *Bundle, err error) {
 	var rejection *validation.Rejection
 	if errors.As(err, &rejection) {
-		b.Status = "REJECTED"
+		b.Status = StatusRejected
 	}
 }
 
