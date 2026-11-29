@@ -183,132 +183,168 @@ type Result struct {
 // Search enumerates all simple first-hit forward paths within the declared bound,
 // then seeks one shortest return for every distinct complete endpoint. It uses no
 // direct evaluator, expected path collection or historical answer as search input.
-func Search(ctx context.Context, c validation.Contract, solver Solver, options Options) (result Result, err error) {
-	result = Result{SchemaVersion: "pouch-search/v1", Policy: "simple-first-hit/action-sequence", Status: SearchInconclusive, ForwardLimit: c.ForwardLimit, ReturnLimit: c.ReturnLimit, Forward: []Path{}, Returns: []Return{}, Queries: []Query{}}
-	defer func() {
-		if err != nil {
-			result.Complete = false
-			result.Status = SearchInconclusive
-			result.Error = err.Error()
-		}
-	}()
+func Search(ctx context.Context, c validation.Contract, solver Solver, options Options) (Result, error) {
+	result := Result{SchemaVersion: "pouch-search/v1", Policy: "simple-first-hit/action-sequence", Status: SearchInconclusive, ForwardLimit: c.ForwardLimit, ReturnLimit: c.ReturnLimit, Forward: []Path{}, Returns: []Return{}, Queries: []Query{}}
+	if err := search(ctx, c, solver, options, &result); err != nil {
+		result.Complete = false
+		result.Status = SearchInconclusive
+		result.Error = err.Error()
+		return result, err
+	}
+	return result, nil
+}
+
+// search fills result step by step and sets the final status only on success.
+// On error, result keeps the evidence gathered so far.
+func search(ctx context.Context, c validation.Contract, solver Solver, options Options, result *Result) error {
 	opts, err := options.defaults()
 	if err != nil {
-		return result, err
+		return err
 	}
 	result.Options = opts
 	if solver == nil {
-		return result, fmt.Errorf("missing solver")
+		return fmt.Errorf("missing solver")
 	}
 	matrix, err := Project(c)
 	if err != nil {
-		return result, err
+		return err
 	}
 	result.Matrix = matrix
-	model := finiteModel(c.Model)
-	solve := func(direction Direction, h int, blocked [][]string, start, goal validation.State) (*finite.Encoding, SolveResult, string, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, SolveResult{}, "", err
-		}
-		if len(result.Queries) >= opts.MaxQueries {
-			return nil, SolveResult{}, "", ErrQueryLimit
-		}
-		enc, err := encode(ctx, model, start, goal, h, blocked, opts)
-		if err != nil {
-			return nil, SolveResult{}, "", err
-		}
-		formula, err := enc.CNF()
-		if err != nil {
-			return nil, SolveResult{}, "", err
-		}
-		id := fmt.Sprintf("q%06d", len(result.Queries))
-		response, err := solver.Solve(ctx, id, formula)
-		q := Query{ID: id, Direction: direction, Horizon: h, Status: response.Status, Verified: response.Verified, Artifacts: response.Artifacts}
-		if err != nil {
-			q.Error = err.Error()
-		}
-		result.Queries = append(result.Queries, q)
-		if err != nil {
-			return enc, response, id, err
-		}
-		if !response.Verified || (response.Status != SolveSAT && response.Status != SolveUNSAT) {
-			return enc, response, id, fmt.Errorf("solver result lacks verified status")
-		}
-		return enc, response, id, nil
+	s := &searcher{ctx: ctx, solver: solver, model: finiteModel(c.Model), opts: opts, result: result}
+	if err := s.forward(c); err != nil {
+		return err
 	}
-	shortest := -1
-	for h := 0; h <= c.ForwardLimit; h++ {
-		blocked := [][]string{}
-		for {
-			enc, response, id, solveErr := solve(DirectionForward, h, blocked, c.Start, c.Goal)
-			if solveErr != nil {
-				return result, solveErr
-			}
-			if response.Status == SolveUNSAT {
-				break
-			}
-			trace, decodeErr := decode(enc, response.Assignment)
-			if decodeErr != nil {
-				return result, decodeErr
-			}
-			// The next UNSAT is permitted at the exact path budget, so a fully enumerated
-			// set is not mislabeled incomplete merely because its size equals the cap.
-			if len(result.Forward) >= opts.MaxPaths {
-				return result, ErrPathLimit
-			}
-			if shortest < 0 {
-				shortest = h
-			}
-			trace.ClaimShortest = h == shortest
-			result.Forward = append(result.Forward, Path{ID: fmt.Sprintf("p%06d", len(result.Forward)), Trace: trace, QueryID: id, ReturnIndex: -1})
-			blocked = append(blocked, trace.Actions)
-		}
-	}
-	result.ForwardComplete = true
-	endpoints := map[string]int{}
-	for i, path := range result.Forward {
-		endpoint := path.Trace.States[len(path.Trace.States)-1]
-		keyBytes, _ := json.Marshal(endpoint) // State consists only of strings.
-		key := string(keyBytes)
-		if index, ok := endpoints[key]; ok {
-			result.Forward[i].ReturnIndex = index
-			continue
-		}
-		index := len(result.Returns)
-		endpoints[key] = index
-		result.Forward[i].ReturnIndex = index
-		result.Returns = append(result.Returns, Return{Endpoint: endpoint, Status: ReturnUnknown, QueryIDs: []string{}})
-		for h := 0; h <= c.ReturnLimit; h++ {
-			enc, response, id, solveErr := solve(DirectionReturn, h, nil, endpoint, c.Baseline)
-			if id != "" {
-				result.Returns[index].QueryIDs = append(result.Returns[index].QueryIDs, id)
-			}
-			if solveErr != nil {
-				return result, solveErr
-			}
-			if response.Status == SolveSAT {
-				trace, decodeErr := decode(enc, response.Assignment)
-				if decodeErr != nil {
-					return result, decodeErr
-				}
-				trace.ClaimShortest = true
-				result.Returns[index].Trace = &trace
-				result.Returns[index].Status = ReturnFound
-				result.Returns[index].CompleteWithinBound = true
-				break
-			}
-		}
-		if result.Returns[index].Trace == nil {
-			result.Returns[index].Status = ReturnNoneWithinBound
-			result.Returns[index].CompleteWithinBound = true
-		}
+	if err := s.returns(c); err != nil {
+		return err
 	}
 	result.Complete = true
 	result.Status = SearchFound
 	if len(result.Forward) == 0 {
 		result.Status = SearchNoPathWithinBound
 	}
-	return result, nil
+	return nil
+}
+
+// searcher holds the state of one Search call. Every solver call is appended
+// to result.Queries, including a failed one.
+type searcher struct {
+	ctx    context.Context
+	solver Solver
+	model  finite.Model
+	opts   Options
+	result *Result
+}
+
+// solve runs one exact-length query and records it. It returns the query ID
+// whenever a query was attempted, even on error.
+func (s *searcher) solve(direction Direction, h int, blocked [][]string, start, goal validation.State) (*finite.Encoding, SolveResult, string, error) {
+	if err := s.ctx.Err(); err != nil {
+		return nil, SolveResult{}, "", err
+	}
+	if len(s.result.Queries) >= s.opts.MaxQueries {
+		return nil, SolveResult{}, "", ErrQueryLimit
+	}
+	enc, err := encode(s.ctx, s.model, start, goal, h, blocked, s.opts)
+	if err != nil {
+		return nil, SolveResult{}, "", err
+	}
+	formula, err := enc.CNF()
+	if err != nil {
+		return nil, SolveResult{}, "", err
+	}
+	id := fmt.Sprintf("q%06d", len(s.result.Queries))
+	response, err := s.solver.Solve(s.ctx, id, formula)
+	q := Query{ID: id, Direction: direction, Horizon: h, Status: response.Status, Verified: response.Verified, Artifacts: response.Artifacts}
+	if err != nil {
+		q.Error = err.Error()
+	}
+	s.result.Queries = append(s.result.Queries, q)
+	if err != nil {
+		return enc, response, id, err
+	}
+	if !response.Verified || (response.Status != SolveSAT && response.Status != SolveUNSAT) {
+		return enc, response, id, fmt.Errorf("solver result lacks verified status")
+	}
+	return enc, response, id, nil
+}
+
+// forward enumerates every action-sequence-distinct path at each length up to
+// the forward limit, blocking found paths until verified UNSAT.
+func (s *searcher) forward(c validation.Contract) error {
+	shortest := -1
+	for h := 0; h <= c.ForwardLimit; h++ {
+		blocked := [][]string{}
+		for {
+			enc, response, id, err := s.solve(DirectionForward, h, blocked, c.Start, c.Goal)
+			if err != nil {
+				return err
+			}
+			if response.Status == SolveUNSAT {
+				break
+			}
+			trace, err := decode(enc, response.Assignment)
+			if err != nil {
+				return err
+			}
+			// The next UNSAT is permitted at the exact path budget, so a fully enumerated
+			// set is not mislabeled incomplete merely because its size equals the cap.
+			if len(s.result.Forward) >= s.opts.MaxPaths {
+				return ErrPathLimit
+			}
+			if shortest < 0 {
+				shortest = h
+			}
+			trace.ClaimShortest = h == shortest
+			s.result.Forward = append(s.result.Forward, Path{ID: fmt.Sprintf("p%06d", len(s.result.Forward)), Trace: trace, QueryID: id, ReturnIndex: -1})
+			blocked = append(blocked, trace.Actions)
+		}
+	}
+	s.result.ForwardComplete = true
+	return nil
+}
+
+// returns seeks one shortest return for every distinct forward endpoint.
+func (s *searcher) returns(c validation.Contract) error {
+	endpoints := map[string]int{}
+	for i, path := range s.result.Forward {
+		endpoint := path.Trace.States[len(path.Trace.States)-1]
+		keyBytes, _ := json.Marshal(endpoint) // State consists only of strings.
+		key := string(keyBytes)
+		if index, ok := endpoints[key]; ok {
+			s.result.Forward[i].ReturnIndex = index
+			continue
+		}
+		index := len(s.result.Returns)
+		endpoints[key] = index
+		s.result.Forward[i].ReturnIndex = index
+		s.result.Returns = append(s.result.Returns, Return{Endpoint: endpoint, Status: ReturnUnknown, QueryIDs: []string{}})
+		ret := &s.result.Returns[index]
+		for h := 0; h <= c.ReturnLimit; h++ {
+			enc, response, id, err := s.solve(DirectionReturn, h, nil, endpoint, c.Baseline)
+			if id != "" {
+				ret.QueryIDs = append(ret.QueryIDs, id)
+			}
+			if err != nil {
+				return err
+			}
+			if response.Status == SolveSAT {
+				trace, err := decode(enc, response.Assignment)
+				if err != nil {
+					return err
+				}
+				trace.ClaimShortest = true
+				ret.Trace = &trace
+				ret.Status = ReturnFound
+				ret.CompleteWithinBound = true
+				break
+			}
+		}
+		if ret.Trace == nil {
+			ret.Status = ReturnNoneWithinBound
+			ret.CompleteWithinBound = true
+		}
+	}
+	return nil
 }
 
 func finiteModel(m validation.Model) finite.Model {

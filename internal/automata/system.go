@@ -121,10 +121,10 @@ func (s *system) step(state automaton.State, choices []bool) automaton.State {
 }
 
 // walk follows the only run of a choice-free system. It returns the first step
-// at which reached holds, or -1. closed reports that the run has repeated, so no
-// later step can differ. Cycle detection keeps one saved state (Brent), because
-// a run can be far longer than memory allows.
-func (s *system) walk(ctx context.Context, state automaton.State, reached func(automaton.State) bool, limit int) (hit int, closed bool, err error) {
+// at which reached holds, or -1, and whether the run closed: it has repeated, so
+// no later step can differ. Cycle detection keeps one saved state (Brent),
+// because a run can be far longer than memory allows.
+func (s *system) walk(ctx context.Context, state automaton.State, reached func(automaton.State) bool, limit int) (int, bool, error) {
 	saved, power, length := state, 1, 0
 	for step := 0; ; step++ {
 		if reached(state) {

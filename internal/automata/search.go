@@ -100,98 +100,141 @@ type Result struct {
 // Search finds the shortest run from the start to the goal, then the shortest run
 // from its endpoint to the baseline. Shortest implies first hit: an earlier hit
 // would be a shorter run. It uses no simulation or recorded answer as input.
-func Search(ctx context.Context, a *Authority, solver planning.Solver, options Options) (result Result, err error) {
-	result = Result{SchemaVersion: "pouch-automaton-search/v1", Policy: "shortest-run/" + automaton.Profile, Status: SearchInconclusive, ForwardLimit: a.contract.ForwardLimit, ReturnLimit: a.contract.ReturnLimit, Deterministic: a.system.totalChoices == 0, Queries: []planning.Query{}}
-	defer func() {
-		if err != nil {
-			result.Complete = false
-			result.Status = SearchInconclusive
-			result.Error = err.Error()
-		}
-	}()
+func Search(ctx context.Context, a *Authority, solver planning.Solver, options Options) (Result, error) {
+	result := Result{SchemaVersion: "pouch-automaton-search/v1", Policy: "shortest-run/" + automaton.Profile, Status: SearchInconclusive, ForwardLimit: a.contract.ForwardLimit, ReturnLimit: a.contract.ReturnLimit, Deterministic: a.system.totalChoices == 0, Queries: []planning.Query{}}
+	if err := search(ctx, a, solver, options, &result); err != nil {
+		result.Complete = false
+		result.Status = SearchInconclusive
+		result.Error = err.Error()
+		return result, err
+	}
+	return result, nil
+}
+
+// search fills result step by step and sets the final status only on success.
+// On error, result keeps the evidence gathered so far.
+func search(ctx context.Context, a *Authority, solver planning.Solver, options Options, result *Result) error {
 	opts, err := options.defaults()
 	if err != nil {
-		return result, err
+		return err
 	}
 	result.Options = opts
 	if solver == nil {
-		return result, errors.New("missing solver")
+		return errors.New("missing solver")
 	}
-	solve := func(direction planning.Direction, h int, start automaton.State, goal automaton.Pattern) (*Trace, string, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, "", err
-		}
-		if len(result.Queries) >= opts.MaxQueries {
-			return nil, "", planning.ErrQueryLimit
-		}
-		enc, err := automaton.Compile(ctx, a.system, automaton.Query{Steps: h, Start: a.system.pattern(start), Goal: goal}, automaton.WithMaxVariables(opts.MaxVariables), automaton.WithMaxClauses(opts.MaxClauses), automaton.WithMaxLiterals(opts.MaxLiterals))
-		if errors.Is(err, automaton.ErrEncodingLimit) {
-			return nil, "", planning.ErrEncodingLimit
-		}
-		if err != nil {
-			return nil, "", err
-		}
-		formula, err := enc.CNF()
-		if err != nil {
-			return nil, "", err
-		}
-		id := fmt.Sprintf("q%06d", len(result.Queries))
-		response, err := solver.Solve(ctx, id, formula)
-		q := planning.Query{ID: id, Direction: direction, Horizon: h, Status: response.Status, Verified: response.Verified, Artifacts: response.Artifacts}
-		if err != nil {
-			q.Error = err.Error()
-		}
-		result.Queries = append(result.Queries, q)
-		if err != nil {
-			return nil, id, err
-		}
-		if !response.Verified || (response.Status != planning.SolveSAT && response.Status != planning.SolveUNSAT) {
-			return nil, id, errors.New("solver result lacks verified status")
-		}
-		if response.Status == planning.SolveUNSAT {
-			return nil, id, nil
-		}
-		trajectory, err := enc.Decode(response.Assignment)
-		if err != nil {
-			return nil, id, err
-		}
-		trace := encodeTrace(trajectory)
-		return &trace, id, nil
+	s := &searcher{ctx: ctx, authority: a, solver: solver, opts: opts, result: result}
+	if err := s.forward(); err != nil {
+		return err
 	}
-	for h := 0; h <= a.contract.ForwardLimit && result.Forward == nil; h++ {
-		if result.Forward, _, err = solve(planning.DirectionForward, h, a.start, a.goal); err != nil {
-			return result, err
-		}
-	}
-	result.ForwardComplete = true
 	if result.Forward == nil {
 		result.Complete = true
 		result.Status = SearchNoPathWithinBound
-		return result, nil
+		return nil
 	}
-	endpoint, ok := decodeBits(result.Forward.States[len(result.Forward.States)-1], len(a.start))
-	if !ok {
-		return result, errors.New("decoded endpoint has the wrong size")
-	}
-	result.Return = &Return{Status: ReturnUnknown, QueryIDs: []string{}}
-	baseline := a.system.pattern(a.baseline)
-	for h := 0; h <= a.contract.ReturnLimit && result.Return.Trace == nil; h++ {
-		trace, id, err := solve(planning.DirectionReturn, h, endpoint, baseline)
-		if id != "" {
-			result.Return.QueryIDs = append(result.Return.QueryIDs, id)
-		}
-		if err != nil {
-			return result, err
-		}
-		result.Return.Trace = trace
-	}
-	result.Return.Status = ReturnNoneWithinBound
-	if result.Return.Trace != nil {
-		result.Return.Status = ReturnFound
+	if err := s.returns(); err != nil {
+		return err
 	}
 	result.Complete = true
 	result.Status = SearchFound
-	return result, nil
+	return nil
+}
+
+// searcher holds the state of one Search call. Every solver call is appended
+// to result.Queries, including a failed one.
+type searcher struct {
+	ctx       context.Context
+	authority *Authority
+	solver    planning.Solver
+	opts      Options
+	result    *Result
+}
+
+// solve runs one exact-length query and records it. It returns the decoded run
+// for SAT and nil for UNSAT, and the query ID whenever a query was attempted,
+// even on error.
+func (s *searcher) solve(direction planning.Direction, h int, start automaton.State, goal automaton.Pattern) (*Trace, string, error) {
+	if err := s.ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if len(s.result.Queries) >= s.opts.MaxQueries {
+		return nil, "", planning.ErrQueryLimit
+	}
+	sys := s.authority.system
+	enc, err := automaton.Compile(s.ctx, sys, automaton.Query{Steps: h, Start: sys.pattern(start), Goal: goal}, automaton.WithMaxVariables(s.opts.MaxVariables), automaton.WithMaxClauses(s.opts.MaxClauses), automaton.WithMaxLiterals(s.opts.MaxLiterals))
+	if errors.Is(err, automaton.ErrEncodingLimit) {
+		return nil, "", planning.ErrEncodingLimit
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	formula, err := enc.CNF()
+	if err != nil {
+		return nil, "", err
+	}
+	id := fmt.Sprintf("q%06d", len(s.result.Queries))
+	response, err := s.solver.Solve(s.ctx, id, formula)
+	q := planning.Query{ID: id, Direction: direction, Horizon: h, Status: response.Status, Verified: response.Verified, Artifacts: response.Artifacts}
+	if err != nil {
+		q.Error = err.Error()
+	}
+	s.result.Queries = append(s.result.Queries, q)
+	if err != nil {
+		return nil, id, err
+	}
+	if !response.Verified || (response.Status != planning.SolveSAT && response.Status != planning.SolveUNSAT) {
+		return nil, id, errors.New("solver result lacks verified status")
+	}
+	if response.Status == planning.SolveUNSAT {
+		return nil, id, nil
+	}
+	trajectory, err := enc.Decode(response.Assignment)
+	if err != nil {
+		return nil, id, err
+	}
+	trace := encodeTrace(trajectory)
+	return &trace, id, nil
+}
+
+// forward finds the shortest run from the start to the goal within the
+// forward limit, leaving Forward nil when every length is UNSAT.
+func (s *searcher) forward() error {
+	a := s.authority
+	for h := 0; h <= a.contract.ForwardLimit && s.result.Forward == nil; h++ {
+		var err error
+		if s.result.Forward, _, err = s.solve(planning.DirectionForward, h, a.start, a.goal); err != nil {
+			return err
+		}
+	}
+	s.result.ForwardComplete = true
+	return nil
+}
+
+// returns finds the shortest run from the forward endpoint to the baseline
+// within the return limit.
+func (s *searcher) returns() error {
+	a := s.authority
+	endpoint, ok := decodeBits(s.result.Forward.States[len(s.result.Forward.States)-1], len(a.start))
+	if !ok {
+		return errors.New("decoded endpoint has the wrong size")
+	}
+	ret := &Return{Status: ReturnUnknown, QueryIDs: []string{}}
+	s.result.Return = ret
+	baseline := a.system.pattern(a.baseline)
+	for h := 0; h <= a.contract.ReturnLimit && ret.Trace == nil; h++ {
+		trace, id, err := s.solve(planning.DirectionReturn, h, endpoint, baseline)
+		if id != "" {
+			ret.QueryIDs = append(ret.QueryIDs, id)
+		}
+		if err != nil {
+			return err
+		}
+		ret.Trace = trace
+	}
+	ret.Status = ReturnNoneWithinBound
+	if ret.Trace != nil {
+		ret.Status = ReturnFound
+	}
+	return nil
 }
 
 func (s *system) pattern(state automaton.State) automaton.Pattern {
