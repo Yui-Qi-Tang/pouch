@@ -131,7 +131,7 @@ The projects do not import each other's internal Go packages or share database w
 
 ### 4.1 Reading
 
-The optional adapter uses stdio MCP. It initializes the connection, discovers tools, and invokes general Query tools according to their actual schemas. `open_canonical_read_view` is the currently available entry point for bounded snapshots. Record and provenance tools may supplement the view when needed, with version consistency checked.
+The optional adapter uses stdio MCP. It initializes the connection, discovers tools, and invokes general Query tools according to their actual schemas. `open_canonical_read_view` is the currently available entry point for bounded snapshots. Record and provenance tools may supplement the view when needed, with version consistency checked. Consistency means agreement with the connected AHE: each tool's input schema must match its pinned SHA-256, the `get_query_contract` response must match the pinned `contract_sha256`, and a read must name the supported view and graph schema versions with the same snapshot ID in both.
 
 Preserve the materialized artifact and scope, not just an in-process handle. Supplemental data outside the same snapshot must retain a separate identity; it must not be assembled into a falsely consistent snapshot. The AI specifies query intent and scope. Software transfers the complete graph, without replacing it with a model-generated summary.
 
@@ -151,6 +151,8 @@ Writes use an explicitly authorized intake/review profile separate from Query. P
 2. Use the actual native review response to check the statement to be saved, the complete parent set, source bytes/versions, and package digest.
 3. Present the exact review subject and both kinds of change, obtain explicit approval, and persist through general admission.
 4. Retain the Pouch validation receipt and external admission receipt, then verify persistence through a new Query readback.
+
+Source bytes are each record's exact statement digest, compared with the authority's `source_binding`. Source versions are AHE's current-use assessment: governed `solve` checks every source before solver setup, and staging and admission check again. A withdrawn, superseded or otherwise ineligible source returns `GOVERNANCE_REJECTED` and stops the run instead of entering inference.
 
 Successful general AHE admission establishes only that its general governance contract passed; it does not establish that AHE internally enforced Pouch proof validation. If another caller bypasses the Pouch coordinator, this product must not treat the resulting admission receipt as proof of Pouch validation. Without signatures or configured trust, a self-reported validator name or hash is not proof of validator identity either.
 
