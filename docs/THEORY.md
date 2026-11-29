@@ -64,12 +64,12 @@ The model must contain enough information to determine subsequent behavior. If h
 
 Encode each `(field,value)` pair as a one-hot coordinate X[f,v], with exactly one value per field. The representation may include:
 
-- G[a,(f,v)]: whether action a permits this field value; unconstrained fields allow all values, with guard presence recorded separately.
+- G[a,(f,v)]: whether action a requires f=v. An unconstrained field has all-zero cells; a zero does not forbid that value.
 - E[a,(f,v)]: whether action a sets f to v.
 - F[a,f]: whether action a preserves f.
 - Action IDs/targets, field/value indexes, types, and source mappings.
 
-Given X, an action is enabled only when the permitted-value condition for every relevant field holds. AND must not be replaced with "at least one condition holds." For multivalued fields, define membership within each field first, then take the conjunction across fields.
+Given X, an action is enabled only when every required coordinate holds. AND must not be replaced with "at least one condition holds." For multivalued fields, define membership within each field first, then take the conjunction across fields.
 
 Data round trips and behavioral equivalence are separate obligations. Original text and IDs may survive while computation replaces AND with OR. A finite model allows complete comparison of every `(s,a,s')` to detect extra illegal edges or missing legal edges. If both approaches share the same faulty conversion function, agreement can still reflect the same error; the direct evaluator therefore does not read the matrix encoder's answers.
 
