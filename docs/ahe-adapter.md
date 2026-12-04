@@ -86,9 +86,7 @@ preconditions such as initial lineage registration (see AHE's
 `docs/CURRENT_USE_GUIDANCE.md`).
 
 `internal/ahe/testdata/ahe-golden` holds byte-for-byte copies of AHE's golden
-samples. `get_query_contract.json` comes from ahe-mcp branch
-`fix/contradiction-edge-withdrawal`, uncommitted on top of `c3f3065`; the other
-two from commit `b986289`, branch `develop`. The default tests parse them with
+samples, from commit `3de3284`, branch `develop`. The default tests parse them with
 Pouch's own decoders. They are protocol samples, not native database evidence;
 refresh them from AHE with a new recorded source commit when AHE changes a
 response.

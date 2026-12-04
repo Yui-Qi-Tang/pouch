@@ -12,11 +12,9 @@ import (
 )
 
 // The samples in testdata/ahe-golden are byte-for-byte copies of AHE's own
-// golden outputs (internal/evidencequerymcp/testdata/golden). The contract
-// comes from ahe-mcp branch fix/contradiction-edge-withdrawal, uncommitted on
-// top of c3f3065; the other two from b986289, branch develop. They are
-// protocol samples of a synthetic blocked root, not evidence about any
-// database.
+// golden outputs (internal/evidencequerymcp/testdata/golden) at 3de3284,
+// branch develop. They are protocol samples of a synthetic blocked root, not
+// evidence about any database.
 func goldenSample(t *testing.T, name string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "ahe-golden", name))
