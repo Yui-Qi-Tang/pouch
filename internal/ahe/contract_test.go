@@ -13,8 +13,8 @@ import (
 
 // The samples in testdata/ahe-golden are byte-for-byte copies of AHE's own
 // golden outputs (internal/evidencequerymcp/testdata/golden) at 98d6adf,
-// branch develop (local, not yet pushed). They are protocol samples of a
-// synthetic blocked root, not evidence about any database.
+// branch develop. They are protocol samples of a synthetic blocked root, not
+// evidence about any database.
 func goldenSample(t *testing.T, name string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "ahe-golden", name))

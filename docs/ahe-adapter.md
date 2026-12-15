@@ -44,10 +44,9 @@ Schema 62 changed the input schemas of `get_evidence_record`,
 `submit_external_source`. Those four Query and intake tools need new operator
 pins; accepting projection v2 does not update them.
 
-AHE commit `68ec826` (no migration; local, not yet pushed) raised the
-`actions` limit of `check_current_evidence_plan` from 128 to 1024. Its input
-schema bytes changed, so operators rerun `pouch ahe-discover` and pin that tool
-again.
+AHE commit `68ec826` (no migration) raised the `actions` limit of
+`check_current_evidence_plan` from 128 to 1024. Its input schema bytes changed,
+so operators rerun `pouch ahe-discover` and pin that tool again.
 
 1. Upgrade Pouch before attempting a new stage/admission. Updating pins alone
    does not make an older client send `use_policy`.
@@ -91,11 +90,10 @@ preconditions such as initial lineage registration (see AHE's
 `docs/CURRENT_USE_GUIDANCE.md`).
 
 `internal/ahe/testdata/ahe-golden` holds byte-for-byte copies of AHE's golden
-samples, from commit `98d6adf`, branch `develop`. That commit is local and not
-yet pushed to the AHE remote. The default tests parse them with
-Pouch's own decoders. They are protocol samples, not native database evidence;
-refresh them from AHE with a new recorded source commit when AHE changes a
-response.
+samples, from commit `98d6adf`, branch `develop`. The default tests parse them
+with Pouch's own decoders. They are protocol samples, not native database
+evidence; refresh them from AHE with a new recorded source commit when AHE
+changes a response.
 
 These are local operator configuration changes, not new hardcoded digests in
 Pouch. Historical native receipts and frozen discovery files remain unchanged.
