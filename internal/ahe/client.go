@@ -23,9 +23,9 @@ const protocolVersion = "2025-06-18"
 // maxResponseBytes bounds one incoming MCP line, newline included. In Pouch's
 // governed flow, where preflight requires every source to exist and AHE caps
 // the assessed scope at 10000 nodes, a 1024-action plan check measured about
-// 16.1 MiB (about 16.5 MiB with 200-byte action IDs); this keeps about twice
-// that. A client that sends long nonexistent IDs can get a larger response,
-// which fails as GOVERNANCE_UNAVAILABLE past this limit.
+// 16.7 MiB (about 17.1 MiB with 200-byte action IDs); this limit is about 1.9
+// times that. A client that sends long nonexistent IDs can get a larger
+// response, which fails as GOVERNANCE_UNAVAILABLE past this limit.
 const maxResponseBytes = 32 << 20
 
 // maxRequestBytes bounds one outgoing MCP line, newline included: AHE's line
