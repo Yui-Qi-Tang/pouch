@@ -33,7 +33,12 @@ this snapshot into an operation model. See [CLI outputs](../cli/README.md).
 
 Binding also requires a nonempty caller-provided tool-name → schema SHA-256 map.
 The allowlist alone grants no calls. `Start` uses MCP version `2025-06-18`;
-discovery is bounded at 32 pages and incoming messages at 16 MiB.
+discovery is bounded at 32 pages. Each MCP message is one line; counting its
+newline, an incoming line may be up to 32 MiB and an outgoing request line up
+to 16 MiB, the longest line AHE reads. A governance check whose response line
+exceeds 32 MiB fails as `GOVERNANCE_UNAVAILABLE`, never as a pass.
+Closing the client kills the launched process and waits at most one second for
+its pipes, so a launcher that starts AHE without `exec` cannot block it.
 
 ## Read request, view and snapshot
 

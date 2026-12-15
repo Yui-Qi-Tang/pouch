@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ func TestMCPServerProcess(t *testing.T) {
 	}
 	mode := os.Getenv("POUCH_MCP_TEST_MODE")
 	scan := bufio.NewScanner(os.Stdin)
+	scan.Buffer(make([]byte, 64<<10), maxRequestBytes) // AHE's request line reader
 	enc := json.NewEncoder(os.Stdout)
 	statement := ""
 	var reviewed ReviewRequest
@@ -152,6 +154,9 @@ func TestMCPServerProcess(t *testing.T) {
 				json.Unmarshal(req.Params.Arguments, &in)
 				admitted = map[string]any{"contract_version": "reviewed-endpoint-admission/v1", "request_id": in.RequestID, "review_subject": in.ExpectedSubject, "reviewer_id": "TEST APPROVAL STUB", "decision_reason": in.Reason, "admission": map[string]any{"ProposalOccurrenceID": "occ:test", "AdmissionOutcome": "admitted", "CanonicalRef": "canon-node:result", "ParentNodeIDs": reviewed.Derivation.ParentNodeIDs}}
 				data = admitted
+			}
+			if n, err := strconv.Atoi(os.Getenv("POUCH_MCP_TEST_PADDING")); err == nil {
+				data["padding"] = strings.Repeat("x", n)
 			}
 			value = map[string]any{"structuredContent": data, "isError": false}
 		}

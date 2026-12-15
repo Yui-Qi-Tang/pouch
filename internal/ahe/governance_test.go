@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -248,6 +249,97 @@ func TestZeroActionsAndMissingCapabilities(t *testing.T) {
 	}
 	if _, err := b.CheckActions(t.Context(), q, []string{"undeclared"}); !errors.Is(err, ErrGovernanceUnavailable) {
 		t.Fatal(err)
+	}
+}
+
+// A plan check can exceed 16 MiB within AHE's own limits. Such a response is
+// read; one past maxResponseBytes fails closed instead of passing.
+func TestPlanCheckResponseSize(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		padding int
+		read    bool
+	}{
+		{"above 16 MiB", 20 << 20, true},
+		{"above the limit", maxResponseBytes, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("POUCH_MCP_TEST_PADDING", strconv.Itoa(tc.padding))
+			c, _ := testClient(t, "")
+			q := testProfile(t, c, ProfileQuery, "check_current_evidence_plan")
+			a, _ := testAuthority(t)
+			check, err := fixtureBasis(t, a).CheckActions(t.Context(), q, []string{"set"})
+			if tc.read {
+				if err != nil || check.Status != "GOVERNANCE_ACCEPTED" || len(check.Raw) <= 16<<20 {
+					t.Fatal(check.Status, len(check.Raw), err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrGovernanceUnavailable) || check.Status != "GOVERNANCE_UNAVAILABLE" {
+				t.Fatal(check.Status, err)
+			}
+		})
+	}
+}
+
+// A launcher that runs AHE through a shell pipeline without exec leaves the
+// server and tee holding the pipes after Close kills the shell. Close must
+// still return, and the oversized response must fail closed.
+func TestOversizedResponseThroughNonExecLauncher(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Start(t.Context(), Command{
+		Path: "/bin/sh",
+		Args: []string{"-c", `"$STUB" -test.run='^TestMCPServerProcess$' | /usr/bin/tee "$TEE_OUT"`},
+		Env: append(os.Environ(), "STUB="+exe, "TEE_OUT="+filepath.Join(t.TempDir(), "tee"),
+			"POUCH_MCP_TEST_SERVER=1", "POUCH_MCP_TEST_PADDING="+strconv.Itoa(maxResponseBytes+1<<20)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := testProfile(t, c, ProfileQuery, "check_current_evidence_plan")
+	a, _ := testAuthority(t)
+	start := time.Now()
+	check, err := fixtureBasis(t, a).CheckActions(t.Context(), q, []string{"set"})
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatal("close took", elapsed)
+	}
+	if !errors.Is(err, ErrGovernanceUnavailable) || check.Status != "GOVERNANCE_UNAVAILABLE" {
+		t.Fatal(check.Status, err)
+	}
+}
+
+// AHE reads a request line of at most 16 MiB, newline included; the larger
+// response limit does not apply to requests. The stub server reads requests
+// with the same limit, so the largest allowed line must reach it.
+func TestRequestLineLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra int
+		sent  bool
+	}{
+		{"largest line AHE reads", 0, true},
+		{"one byte more", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := testClient(t, "")
+			q := testProfile(t, c, ProfileQuery, "check_current_evidence_plan")
+			// The line request writes for this call with an empty padding.
+			empty, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": c.nextID + 1, "method": "tools/call", "params": map[string]any{"name": "check_current_evidence_plan", "arguments": map[string]string{"padding": ""}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			padding := maxRequestBytes - (len(empty) + 1) + tc.extra
+			_, err = q.call(t.Context(), "check_current_evidence_plan", map[string]string{"padding": strings.Repeat("x", padding)})
+			if tc.sent && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.sent && (err == nil || err.Error() != "MCP request too large") {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

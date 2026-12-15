@@ -13,12 +13,29 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/Yui-Qi-Tang/pouch/internal/validation"
 )
 
 const protocolVersion = "2025-06-18"
-const maxMessageBytes = 16 << 20
+
+// maxResponseBytes bounds one incoming MCP line, newline included. In Pouch's
+// governed flow, where preflight requires every source to exist and AHE caps
+// the assessed scope at 10000 nodes, a 1024-action plan check measured about
+// 16.1 MiB (about 16.5 MiB with 200-byte action IDs); this keeps about twice
+// that. A client that sends long nonexistent IDs can get a larger response,
+// which fails as GOVERNANCE_UNAVAILABLE past this limit.
+const maxResponseBytes = 32 << 20
+
+// maxRequestBytes bounds one outgoing MCP line, newline included: AHE's line
+// reader holds at most 16 MiB.
+const maxRequestBytes = 16 << 20
+
+// closeWaitDelay bounds how long Close waits for the server's pipes after
+// killing it. A launcher that runs AHE without exec leaves child processes
+// holding them; stderr is discarded, so waiting longer recovers nothing.
+const closeWaitDelay = time.Second
 
 var ErrCapabilityUnavailable = errors.New("CAPABILITY_UNAVAILABLE")
 var ErrDeliveryUnknown = errors.New("DELIVERY_UNKNOWN")
@@ -72,6 +89,7 @@ func Start(ctx context.Context, command Command) (*Client, error) {
 		cmd.Env = slices.Clone(command.Env)
 	}
 	cmd.Stderr = io.Discard // Do not expose launcher credentials through diagnostics.
+	cmd.WaitDelay = closeWaitDelay
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -88,7 +106,7 @@ func Start(ctx context.Context, command Command) (*Client, error) {
 	c := &Client{cmd: cmd, in: in, messages: make(chan incoming, 1), done: make(chan struct{}), wait: make(chan error, 1), gate: make(chan struct{}, 1)}
 	go func() {
 		scanner := bufio.NewScanner(out)
-		scanner.Buffer(make([]byte, 64<<10), maxMessageBytes)
+		scanner.Buffer(make([]byte, 64<<10), maxResponseBytes)
 		for scanner.Scan() {
 			if !c.deliver(incoming{raw: bytes.Clone(scanner.Bytes())}) {
 				return
@@ -293,11 +311,12 @@ func (c *Client) request(ctx context.Context, method string, params any, write b
 		}
 		return nil, err
 	}
-	if len(payload) > maxMessageBytes {
+	line := append(payload, '\n')
+	if len(line) > maxRequestBytes {
 		return nil, errors.New("MCP request too large")
 	}
 	written := make(chan error, 1)
-	go func() { _, writeErr := c.in.Write(append(payload, '\n')); written <- writeErr }()
+	go func() { _, writeErr := c.in.Write(line); written <- writeErr }()
 	select {
 	case err := <-written:
 		if err != nil {
