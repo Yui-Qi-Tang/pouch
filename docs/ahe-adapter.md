@@ -33,7 +33,7 @@ not replace them. Credentials belong in protected native launcher configuration.
 
 The governed workflow accepts the public AHE evidence-use projections
 `evidence-use-projection/v1` and `evidence-use-projection/v2` (schema 59 through
-66 / role policy v10 through v13). Any other projection version returns
+68 / role policy v10 through v13). Any other projection version returns
 `GOVERNANCE_UNAVAILABLE`. Under v2, historical-only derivations are excluded, so
 a basis that depends on one returns `GOVERNANCE_REJECTED`. New derived reviews
 require `derivation.use_policy`. Schema 57 endpoint pins do not match that
@@ -43,6 +43,11 @@ Schema 62 changed the input schemas of `get_evidence_record`,
 `open_canonical_read_view`, `get_evidence_use_state` and
 `submit_external_source`. Those four Query and intake tools need new operator
 pins; accepting projection v2 does not update them.
+
+AHE commit `68ec826` (no migration; local, not yet pushed) raised the
+`actions` limit of `check_current_evidence_plan` from 128 to 1024. Its input
+schema bytes changed, so operators rerun `pouch ahe-discover` and pin that tool
+again.
 
 1. Upgrade Pouch before attempting a new stage/admission. Updating pins alone
    does not make an older client send `use_policy`.
@@ -86,7 +91,8 @@ preconditions such as initial lineage registration (see AHE's
 `docs/CURRENT_USE_GUIDANCE.md`).
 
 `internal/ahe/testdata/ahe-golden` holds byte-for-byte copies of AHE's golden
-samples, from commit `8ec1d86`, branch `develop`. The default tests parse them with
+samples, from commit `98d6adf`, branch `develop`. That commit is local and not
+yet pushed to the AHE remote. The default tests parse them with
 Pouch's own decoders. They are protocol samples, not native database evidence;
 refresh them from AHE with a new recorded source commit when AHE changes a
 response.
