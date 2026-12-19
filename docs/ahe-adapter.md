@@ -33,7 +33,7 @@ not replace them. Credentials belong in protected native launcher configuration.
 
 The governed workflow accepts the public AHE evidence-use projections
 `evidence-use-projection/v1` and `evidence-use-projection/v2` (schema 59 through
-68 / role policy v10 through v13). Any other projection version returns
+69 / role policy v10 through v13). Any other projection version returns
 `GOVERNANCE_UNAVAILABLE`. Under v2, historical-only derivations are excluded, so
 a basis that depends on one returns `GOVERNANCE_REJECTED`. New derived reviews
 require `derivation.use_policy`. Schema 57 endpoint pins do not match that
@@ -90,7 +90,7 @@ preconditions such as initial lineage registration (see AHE's
 `docs/CURRENT_USE_GUIDANCE.md`).
 
 `internal/ahe/testdata/ahe-golden` holds byte-for-byte copies of AHE's golden
-samples, from commit `98d6adf`, branch `develop`. The default tests parse them
+samples, from commit `77f6ffd`, branch `develop`. The default tests parse them
 with Pouch's own decoders. They are protocol samples, not native database
 evidence; refresh them from AHE with a new recorded source commit when AHE
 changes a response.
