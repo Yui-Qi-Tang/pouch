@@ -42,8 +42,8 @@ func WithMaxClauses(n int) Option { return func(o *Options) { o.MaxClauses = n }
 // WithMaxLiterals caps literals per formula; zero selects 4,000,000.
 func WithMaxLiterals(n int) Option { return func(o *Options) { o.MaxLiterals = n } }
 
-// WithMaxOrbitSteps caps the steps walked to confirm a choice-free run; zero
-// selects 100,000.
+// WithMaxOrbitSteps caps the steps walked to confirm a choice-free run, though the
+// limit being confirmed is always walked in full; zero selects 100,000.
 func WithMaxOrbitSteps(n int) Option { return func(o *Options) { o.MaxOrbitSteps = n } }
 
 func (o Options) defaults() (Options, error) {

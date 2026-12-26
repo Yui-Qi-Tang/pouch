@@ -139,13 +139,13 @@ would first need a Calx change.
 | `--max-input-bytes` | Bytes of each of `input.cnf` and `input.json` | 16 MiB |
 | `--max-output-bytes` | Bytes of each solver and checker output stream | 16 MiB |
 | `--max-proof-bytes` | Bytes of a DRAT proof; a larger one is not checked | 64 MiB |
-| `--max-orbit-steps` | Steps walked to confirm a choice-free run | 100,000 |
+| `--max-orbit-steps` | Steps walked to confirm a choice-free run, never fewer than the limit being confirmed | 100,000 |
 
 Raising these changes what can be attempted, not what a result means. Exceeding one
-gives `INCONCLUSIVE`, never UNSAT. These budgets are separate from the 4,096-state
-and 64-action limits of the finite format, which do not apply here. Queries for
-every shorter length are repeated in full, so total cost grows with the square of
-the limit: a 4×4 return of 206 steps took 218 queries and about 29 seconds.
+never gives UNSAT: the search stops as `INCONCLUSIVE`, and a walk that ends early
+leaves the weaker answer. The limits of the finite format do not apply here. Queries
+for every shorter length are repeated in full, so total cost grows with the square
+of the limit: a 4×4 return of 206 steps took 218 queries and about 29 seconds.
 
 ## Certification
 
@@ -189,17 +189,20 @@ pouch automaton-verify --authority authority.json --authority-sha256 "$AUTHORITY
 
 The command recomputes the certification of a saved bundle from the caller's
 authority and digest, and accepts it only if every conclusion matches: status,
-completeness, recovery, reason, display and diagnostics. It also rejects a bundle
-bound to another authority, request or search limit. A bundle over 64 MiB, or
-with a duplicate or case-aliased key, an unknown field or a trailing value, is
-rejected with `BUNDLE_SCHEMA`, so the bytes it accepts read the same to any JSON
-parser. Exit code 0 means the saved
-claims hold, 1 a rejected authority or bundle, and 2 a usage or I/O error. A bundle
-whose recovery is `UNKNOWN` can still pass: the receipt then reports that result.
+completeness, recovery, reason, display and diagnostics. The statuses and runs
+inside `search` must fit each other too. The diagnostic `SAT_PROOFS_NOT_RETAINED`
+only describes the saved files, so it is accepted as written. The command also
+rejects a bundle bound to another authority, request or search limit. A bundle over
+64 MiB, or with a duplicate or case-aliased key, an unknown field or a trailing
+value, is rejected with `BUNDLE_SCHEMA`, so the bytes it accepts read the same to
+any JSON parser. Exit code 0 means the saved claims hold, 1 a rejected authority or
+bundle, and 2 a usage or I/O error. A bundle whose recovery is `UNKNOWN` can still
+pass: the receipt then reports that result.
 
 On success, stdout is a `pouch-automaton-receipt/v1` object with the digests and
 conclusions. `walk_checked` is true when walking the only run confirmed the length
-claims, and false when they rest on the recorded verified queries.
+claims. It is false for a system with choices, and when the search stopped before it
+could make such a claim.
 
 This does not rerun the solver or recheck the saved CNF, assignments or proofs, so
 with choices a shortest or exhausted claim is only as good as its recorded queries.

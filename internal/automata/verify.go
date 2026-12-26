@@ -15,6 +15,10 @@ import (
 // ReceiptVersion identifies the verification receipt schema.
 const ReceiptVersion = "pouch-automaton-receipt/v1"
 
+// SATProofsNotRetained is a diagnostic that solve-automaton adds after
+// certification, when it deleted the unchecked proofs of SAT answers.
+const SATProofsNotRetained = "SAT_PROOFS_NOT_RETAINED"
+
 // MaxBundleBytes is the largest bundle Verify accepts.
 const MaxBundleBytes = 64 << 20
 
@@ -37,8 +41,8 @@ type Receipt struct {
 	RecoveryStatus RecoveryStatus `json:"recovery_status"`
 	ReturnSteps    *int           `json:"return_steps"`
 	Reason         Reason         `json:"reason,omitempty"`
-	// True when walking the only run confirmed the length claims. False when
-	// they rest on the recorded verified queries, as with choices.
+	// True when walking the only run confirmed the length claims. False for a
+	// system with choices, and when an early stop left no such claim.
 	WalkChecked bool `json:"walk_checked"`
 }
 
@@ -76,6 +80,11 @@ func Verify(ctx context.Context, a *Authority, expected, requestID string, raw [
 		return Receipt{}, err
 	}
 	recomputed.ProjectVersion = saved.ProjectVersion
+	// No conclusion depends on whether those proofs were kept, and Verify never
+	// opens them, so it repeats the note instead of checking it.
+	if n := len(saved.Diagnostics); n > 0 && saved.Diagnostics[n-1] == SATProofsNotRetained {
+		recomputed.Diagnostics = append(recomputed.Diagnostics, SATProofsNotRetained)
+	}
 	want, err := json.Marshal(recomputed)
 	if err != nil {
 		return Receipt{}, err
@@ -87,7 +96,7 @@ func Verify(ctx context.Context, a *Authority, expected, requestID string, raw [
 	if !bytes.Equal(want, got) {
 		return Receipt{}, reject("BUNDLE_CLAIM_MISMATCH")
 	}
-	receipt := Receipt{SchemaVersion: ReceiptVersion, RequestID: requestID, AuthoritySHA256: expected, BundleSHA256: validation.Digest(raw), Status: saved.Status, Complete: saved.Complete, RecoveryStatus: saved.RecoveryStatus, ReturnSteps: saved.ReturnSteps, Reason: saved.Reason, WalkChecked: saved.Search.Deterministic}
+	receipt := Receipt{SchemaVersion: ReceiptVersion, RequestID: requestID, AuthoritySHA256: expected, BundleSHA256: validation.Digest(raw), Status: saved.Status, Complete: saved.Complete, RecoveryStatus: saved.RecoveryStatus, ReturnSteps: saved.ReturnSteps, Reason: saved.Reason, WalkChecked: saved.Search.Deterministic && saved.Status != StatusInconclusive}
 	if saved.Search.Forward != nil {
 		cost := len(saved.Search.Forward.Choices)
 		receipt.ForwardCost = &cost

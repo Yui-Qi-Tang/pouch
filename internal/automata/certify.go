@@ -111,7 +111,10 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 	if result.ForwardLimit != a.contract.ForwardLimit || result.ReturnLimit != a.contract.ReturnLimit || result.Deterministic != (a.system.totalChoices == 0) {
 		return refuse(errors.New("search does not match the authority"))
 	}
-	limit := result.Options.MaxOrbitSteps
+	if !result.fits() {
+		return refuse(errors.New("search statuses do not fit its evidence"))
+	}
+	budget := result.Options.MaxOrbitSteps
 	if result.Forward == nil {
 		if !result.ForwardComplete {
 			b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
@@ -125,7 +128,7 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 			b.Complete = result.Complete
 			return nil
 		}
-		hit, closed, err := a.system.walk(ctx, a.start, meets, limit)
+		hit, closed, err := a.system.exhaust(ctx, a.start, meets, result.ForwardLimit, budget)
 		switch {
 		case err != nil:
 			return err
@@ -169,9 +172,6 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 	case result.Return == nil || result.Return.Status == ReturnUnknown:
 		b.Reason = ReasonReturnSearchIncomplete
 	case result.Return.Status == ReturnFound:
-		if result.Return.Trace == nil {
-			return refuse(errors.New("return witness missing"))
-		}
 		back, err := a.decodeTrace(*result.Return.Trace)
 		if err != nil {
 			return refuse(err)
@@ -205,7 +205,7 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 		if err := result.checkLedger(planning.DirectionReturn, result.ReturnLimit, false); err != nil {
 			return refuse(err)
 		}
-		hit, closed, err := a.system.walk(ctx, endpoint, reached, limit)
+		hit, closed, err := a.system.exhaust(ctx, endpoint, reached, result.ReturnLimit, budget)
 		switch {
 		case err != nil:
 			return err
@@ -224,6 +224,36 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 		b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
 	}
 	return nil
+}
+
+// exhaust walks the only run through the recorded budget, to check that it misses a
+// target and to see whether it closes. A bundle must not choose how little of its
+// claim is checked, so a budget below the claimed limit gets a second walk. That one
+// only looks for a hit, which leaves honest results saved with such a budget as they
+// were.
+func (s *system) exhaust(ctx context.Context, start automaton.State, reached func(automaton.State) bool, claimed, budget int) (int, bool, error) {
+	hit, closed, err := s.walk(ctx, start, reached, budget)
+	if err == nil && hit < 0 && !closed && budget < claimed {
+		hit, _, err = s.walk(ctx, start, reached, claimed)
+	}
+	return hit, closed, err
+}
+
+// fits reports whether the statuses are ones that Search sets beside this evidence.
+// Readers use them directly, and nothing else in Certify checks them all.
+func (r Result) fits() bool {
+	back := r.Return
+	if r.ForwardComplete != (r.Complete || r.Forward != nil) || back != nil && (back.Trace != nil) != (back.Status == ReturnFound) {
+		return false
+	}
+	switch {
+	case !r.Complete:
+		return r.Status == SearchInconclusive && (back == nil || r.Forward != nil && back.Status == ReturnUnknown)
+	case r.Forward == nil:
+		return r.Status == SearchNoPathWithinBound && back == nil
+	default:
+		return r.Status == SearchFound && back != nil && (back.Status == ReturnFound || back.Status == ReturnNoneWithinBound)
+	}
 }
 
 // checkLedger requires the recorded queries of one direction to support a claim:

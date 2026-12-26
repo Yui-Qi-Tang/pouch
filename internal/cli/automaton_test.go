@@ -140,6 +140,10 @@ func TestSolveAutomatonDiscardSATProof(t *testing.T) {
 	if !sawSAT || !sawUNSAT {
 		t.Skip("fixture needs both SAT and UNSAT queries")
 	}
+	out.Reset()
+	if got := Run(context.Background(), []string{"automaton-verify", "--authority", filepath.Join(dir, "authority.json"), "--authority-sha256", digest, "--request-id", "merge", "--bundle", filepath.Join(result, "bundle.json")}, &out, &errs); got != 0 {
+		t.Fatalf("verify exit %d: %s", got, errs.String())
+	}
 }
 
 // automatonInputs writes a two-cell authority and its source manifest.

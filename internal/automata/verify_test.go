@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -15,9 +16,9 @@ import (
 )
 
 // savedBundle runs the whole pipeline and returns the bytes solve-automaton saves.
-func savedBundle(t *testing.T, a *Authority, digest string) []byte {
+func savedBundle(t *testing.T, a *Authority, digest string, opts ...Option) []byte {
 	t.Helper()
-	result, err := Search(context.Background(), a, truthSolver{})
+	result, err := Search(context.Background(), a, truthSolver{}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,19 +196,161 @@ func TestVerifyRejectsLongerRunWithChoices(t *testing.T) {
 	}
 }
 
-// A consistent lie in both the run and the ledger still fails the walk.
+// A consistent lie in both the run and the ledger still fails the walk, even when
+// the bundle also asks for a walk too short to notice.
 func TestWalkRejectsConsistentFalseExhaustion(t *testing.T) {
 	a, digest := deterministicCase(t)
 	raw := savedBundle(t, a, digest)
-	changed := tamper(t, raw, func(b *Bundle) {
-		b.Search.Forward, b.Search.Return, b.Status = nil, nil, StatusNoPathWithinBound
-		b.Search.Queries = b.Search.Queries[:0]
-		for h := 0; h <= b.Search.ForwardLimit; h++ {
-			b.Search.Queries = append(b.Search.Queries, planningQuery(planning.DirectionForward, h))
+	exhausted := func(direction planning.Direction, limit int) []planning.Query {
+		var queries []planning.Query
+		for h := 0; h <= limit; h++ {
+			queries = append(queries, planningQuery(direction, h))
 		}
-	})
-	if _, err := Verify(context.Background(), a, digest, a.RequestID(), changed); !isRejection(err, "BUNDLE_CLAIM_REJECTED") {
+		return queries
+	}
+	forward := func(b *Bundle) {
+		b.Search.Forward, b.Search.Return, b.Search.Status, b.Status = nil, nil, SearchNoPathWithinBound, StatusNoPathWithinBound
+		b.Search.Queries = exhausted(planning.DirectionForward, b.Search.ForwardLimit)
+		b.ForwardVerified, b.RecoveryStatus, b.ReturnSteps = false, RecoveryUnknown, nil
+	}
+	back := func(b *Bundle) {
+		b.Search.Return = &Return{Status: ReturnNoneWithinBound, QueryIDs: []string{}}
+		b.Search.Queries = append(b.Search.Queries[:len(b.Search.Forward.Choices)+1], exhausted(planning.DirectionReturn, b.Search.ReturnLimit)...)
+		b.RecoveryStatus, b.ReturnSteps, b.Reason = RecoveryUnknown, nil, ReasonOrbitNotClosed
+		b.Complete, b.Diagnostics = false, []string{"RUN_NOT_FULLY_VERIFIED"}
+	}
+	for name, change := range map[string]func(*Bundle){"forward": forward, "return": back} {
+		for _, steps := range []int{1, 100000} {
+			changed := tamper(t, raw, func(b *Bundle) {
+				change(b)
+				b.Search.Options.MaxOrbitSteps = steps
+			})
+			if _, err := Verify(context.Background(), a, digest, a.RequestID(), changed); !isRejection(err, "BUNDLE_CLAIM_REJECTED") {
+				t.Errorf("%s with a walk of %d: %v", name, steps, err)
+			}
+		}
+	}
+}
+
+// A walk budget below the limit has always left the weaker conclusion, so results
+// saved with one must still verify.
+func TestSmallWalkBudgetKeepsItsConclusion(t *testing.T) {
+	// One cell goes 0, 1, 2, 1, 2 and so on. It closes after the budget but within the
+	// limit, never holds 3 and never returns to 0.
+	rule := Rule{Inputs: 2, Table: "d9"}
+	for goal, want := range map[string]struct {
+		status Status
+		reason Reason
+	}{"03": {StatusNoPathWithinBound, ""}, "01": {StatusFound, ReasonOrbitNotClosed}} {
+		raw, err := json.Marshal(Contract{SchemaVersion: Version, RequestID: "loop", SourceBinding: map[string]string{"synthetic:rules": strings.Repeat("a", 64)}, Assumptions: map[string]string{}, Model: Model{Bits: 2, Rules: []Rule{rule}, Cells: []Cell{{Rule: 0, Inputs: []int{0, 1}}}}, Start: "00", Goal: Pattern{Mask: "03", Value: goal}, Baseline: "00", ForwardLimit: 4, ReturnLimit: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := validation.Digest(raw)
+		a, err := NewAuthority(raw, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := savedBundle(t, a, digest, WithMaxOrbitSteps(1))
+		receipt, err := Verify(context.Background(), a, digest, a.RequestID(), saved)
+		if err != nil || receipt.Status != want.status || receipt.RecoveryStatus != RecoveryUnknown || receipt.Reason != want.reason {
+			t.Errorf("goal %s: %+v %v", goal, receipt, err)
+		}
+	}
+}
+
+// Dropping the proofs of SAT answers is noted in the bundle, but changes nothing
+// that verification concludes.
+func TestVerifyAcceptsResultsWithoutSATProofs(t *testing.T) {
+	a, digest := deterministicCase(t)
+	raw := tamper(t, savedBundle(t, a, digest), func(b *Bundle) { b.Diagnostics = append(b.Diagnostics, "SAT_PROOFS_NOT_RETAINED") })
+	if _, err := Verify(context.Background(), a, digest, a.RequestID(), raw); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Readers use the statuses and runs under search directly, so they must fit each
+// other. The viewer, for one, replays any return run that is there.
+func TestVerifyChecksTheSearchStatus(t *testing.T) {
+	run, runDigest := deterministicCase(t)
+	raw := merge("01", "01", "02", 3, 3)
+	none, err := NewAuthority(raw, validation.Digest(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// open is what Certify concludes when a search stopped early.
+	open := func(b *Bundle) { b.Complete, b.Diagnostics = false, []string{"RUN_NOT_FULLY_VERIFIED"} }
+	openReturn := func(b *Bundle) {
+		open(b)
+		b.RecoveryStatus, b.ReturnSteps, b.Reason = RecoveryUnknown, nil, ReasonReturnSearchIncomplete
+	}
+	openForward := func(b *Bundle) {
+		open(b)
+		b.Status = StatusInconclusive
+	}
+	for name, change := range map[string]func(*Bundle){
+		"no path beside a run":    func(b *Bundle) { b.Search.Status = SearchNoPathWithinBound },
+		"finished, inconclusive":  func(b *Bundle) { b.Search.Status = SearchInconclusive },
+		"finished, unknown word":  func(b *Bundle) { b.Search.Status = "OTHER" },
+		"finished, forward open":  func(b *Bundle) { b.Search.ForwardComplete = false },
+		"finished, return open":   func(b *Bundle) { b.Search.Return.Status, b.Search.Return.Trace = ReturnUnknown, nil; openReturn(b) },
+		"finished, no return":     func(b *Bundle) { b.Search.Return = nil; openReturn(b) },
+		"stopped, return settled": func(b *Bundle) { b.Search.Status, b.Search.Complete = SearchInconclusive, false; open(b) },
+		"stopped, found": func(b *Bundle) {
+			b.Search.Complete, b.Search.Return.Status, b.Search.Return.Trace = false, ReturnUnknown, nil
+			openReturn(b)
+		},
+		"stopped, forward open": func(b *Bundle) {
+			b.Search.Status, b.Search.Complete, b.Search.ForwardComplete, b.Search.Return = SearchInconclusive, false, false, nil
+			openReturn(b)
+		},
+		"stopped, false return run": func(b *Bundle) {
+			b.Search.Return.Trace.States[1] = strings.Repeat("0", 4)
+			b.Search.Return.Status, b.Search.Status, b.Search.Complete = ReturnUnknown, SearchInconclusive, false
+			openReturn(b)
+		},
+	} {
+		if _, err := Verify(context.Background(), run, runDigest, run.RequestID(), tamper(t, savedBundle(t, run, runDigest), change)); !isRejection(err, "BUNDLE_CLAIM_REJECTED") {
+			t.Errorf("with a run, %s: %v", name, err)
+		}
+	}
+	for name, change := range map[string]func(*Bundle){
+		"finished, found":        func(b *Bundle) { b.Search.Status = SearchFound },
+		"finished, forward open": func(b *Bundle) { b.Search.ForwardComplete = false; openForward(b) },
+		"finished, with return":  func(b *Bundle) { b.Search.Return = &Return{Status: ReturnNoneWithinBound, QueryIDs: []string{}} },
+		"stopped, forward done":  func(b *Bundle) { b.Search.Status, b.Search.Complete, b.Complete = SearchInconclusive, false, false },
+		"stopped, with return": func(b *Bundle) {
+			b.Search.Status, b.Search.Complete, b.Search.ForwardComplete = SearchInconclusive, false, false
+			b.Search.Return = &Return{Status: ReturnUnknown, QueryIDs: []string{}}
+			openForward(b)
+		},
+	} {
+		if _, err := Verify(context.Background(), none, validation.Digest(raw), none.RequestID(), tamper(t, savedBundle(t, none, validation.Digest(raw)), change)); !isRejection(err, "BUNDLE_CLAIM_REJECTED") {
+			t.Errorf("without a run, %s: %v", name, err)
+		}
+	}
+}
+
+// walk_checked is about length claims that the walk confirmed. A search that
+// stopped early makes none.
+func TestReceiptSaysWhetherTheWalkWasChecked(t *testing.T) {
+	a, digest := deterministicCase(t)
+	result, err := Search(context.Background(), a, truthSolver{}, WithMaxQueries(1))
+	if !errors.Is(err, planning.ErrQueryLimit) {
+		t.Fatal(err)
+	}
+	sources := run.SourceManifest{SchemaVersion: "pouch-sources/v1", AuthoritySHA256: digest, RequestID: a.RequestID(), Sources: []run.Source{}}
+	bundle, err := Certify(context.Background(), a, digest, sources, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := Verify(context.Background(), a, digest, a.RequestID(), raw)
+	if err != nil || receipt.Status != StatusInconclusive || receipt.WalkChecked {
+		t.Fatalf("%+v %v", receipt, err)
 	}
 }
 

@@ -29,6 +29,7 @@ func TestWireValues(t *testing.T) {
 		{string(ReasonChoicesNotEnumerated), "CHOICES_NOT_ENUMERATED"},
 		{string(ReasonReturnExistsBeyondSearchBound), "RETURN_EXISTS_BEYOND_SEARCH_BOUND"},
 		{string(ReasonOrbitNotClosed), "ORBIT_NOT_CLOSED"},
+		{SATProofsNotRetained, "SAT_PROOFS_NOT_RETAINED"},
 	} {
 		if c.got != c.want {
 			t.Errorf("constant for %q is %q", c.want, c.got)

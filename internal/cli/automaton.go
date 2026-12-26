@@ -110,7 +110,7 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 	result, searchErr := automata.Search(ctx, a, runner, automata.WithMaxQueries(*maxQueries), automata.WithMaxVariables(*maxVariables), automata.WithMaxClauses(*maxClauses), automata.WithMaxLiterals(*maxLiterals), automata.WithMaxOrbitSteps(*maxOrbitSteps))
 	bundle, certErr := automata.Certify(ctx, a, *hash, in.Sources, result)
 	if *discardSATProof {
-		bundle.Diagnostics = append(bundle.Diagnostics, "SAT_PROOFS_NOT_RETAINED")
+		bundle.Diagnostics = append(bundle.Diagnostics, automata.SATProofsNotRetained)
 	}
 	encoded, e := json.MarshalIndent(bundle, "", "  ")
 	if e != nil {
