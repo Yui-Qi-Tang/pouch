@@ -86,12 +86,23 @@ const (
 	ReturnNoneWithinBound ReturnStatus = "NO_RETURN_WITHIN_BOUND"
 )
 
+// NoRun claims that no run of any length reaches a target, in a system with
+// choices. See README.md for the argument. Search proposes it without a solver, and
+// Certify checks it against the rule tables.
+type NoRun struct {
+	// State bit addresses, in increasing order, that the check must keep exact.
+	ExactBits []int `json:"exact_bits"`
+}
+
 // Return is a separate shortest search from the forward endpoint to the baseline.
 type Return struct {
 	// UNKNOWN, RETURN_FOUND, or NO_RETURN_WITHIN_BOUND.
 	Status   ReturnStatus `json:"status"`
 	Trace    *Trace       `json:"trace"`
 	QueryIDs []string     `json:"query_ids"`
+	// Like the fields of Result, for runs from the endpoint to the baseline.
+	NoRun     *NoRun `json:"no_run,omitempty"`
+	LongerRun *Trace `json:"longer_run,omitempty"`
 }
 
 // Result keeps solver evidence on interruption; Complete never survives an error.
@@ -108,6 +119,11 @@ type Result struct {
 	// Nil means no run reached the goal within the checked lengths.
 	Forward *Trace  `json:"forward"`
 	Return  *Return `json:"return"`
+	// In a system with choices, whether a run of any length reaches the goal: NoRun
+	// says that none does, and LongerRun is one longer than ForwardLimit. Both are
+	// nil when a run within the limit does, or when neither was established.
+	NoRun     *NoRun `json:"no_run,omitempty"`
+	LongerRun *Trace `json:"longer_run,omitempty"`
 	// Attempted solver calls, including failed calls.
 	Queries []planning.Query `json:"queries"`
 	// Every shorter length, or every allowed length, ended in verified UNSAT.
@@ -120,7 +136,7 @@ type Result struct {
 
 // Search finds the shortest run from the start to the goal, then the shortest run
 // from its endpoint to the baseline. Shortest implies first hit: an earlier hit
-// would be a shorter run. It uses no simulation or recorded answer as input.
+// would be a shorter run. Its queries use no simulation or recorded answer.
 func Search(ctx context.Context, a *Authority, solver planning.Solver, opts ...Option) (Result, error) {
 	result := Result{SchemaVersion: "pouch-automaton-search/v1", Policy: "shortest-run/" + automaton.Profile, Status: SearchInconclusive, ForwardLimit: a.contract.ForwardLimit, ReturnLimit: a.contract.ReturnLimit, Deterministic: a.system.totalChoices == 0, Queries: []planning.Query{}}
 	if err := search(ctx, a, solver, &result, opts...); err != nil {
@@ -224,14 +240,31 @@ func (s *searcher) solve(direction planning.Direction, h int, start automaton.St
 // forward limit, leaving Forward nil when every length is UNSAT.
 func (s *searcher) forward() error {
 	a := s.authority
+	// This comes first so that its answer survives a query that stops the search.
+	var err error
+	if s.result.NoRun, s.result.LongerRun, err = s.settle(a.start, a.system.target(a.goal), a.contract.ForwardLimit); err != nil {
+		return err
+	}
 	for h := 0; h <= a.contract.ForwardLimit && s.result.Forward == nil; h++ {
-		var err error
 		if s.result.Forward, _, err = s.solve(planning.DirectionForward, h, a.start, a.goal); err != nil {
 			return err
 		}
 	}
 	s.result.ForwardComplete = true
 	return nil
+}
+
+// settle looks past a length limit in a system with choices. It leaves a run within
+// the limit to the queries, and a choice-free system, which has one run, to Certify.
+func (s *searcher) settle(start automaton.State, target stateSet, limit int) (*NoRun, *Trace, error) {
+	if s.result.Deterministic {
+		return nil, nil, nil
+	}
+	none, run, err := s.authority.system.settle(s.ctx, start, target, maxSetWork)
+	if run != nil && len(run.Choices) <= limit {
+		run = nil
+	}
+	return none, run, err
 }
 
 // returns finds the shortest run from the forward endpoint to the baseline
@@ -244,6 +277,10 @@ func (s *searcher) returns() error {
 	}
 	ret := &Return{Status: ReturnUnknown, QueryIDs: []string{}}
 	s.result.Return = ret
+	var err error
+	if ret.NoRun, ret.LongerRun, err = s.settle(endpoint, a.system.singleton(a.baseline), a.contract.ReturnLimit); err != nil {
+		return err
+	}
 	baseline := a.system.pattern(a.baseline)
 	for h := 0; h <= a.contract.ReturnLimit && ret.Trace == nil; h++ {
 		trace, id, err := s.solve(planning.DirectionReturn, h, endpoint, baseline)

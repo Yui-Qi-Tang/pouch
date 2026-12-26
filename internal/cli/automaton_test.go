@@ -200,6 +200,49 @@ func TestSolveAutomatonProofLimit(t *testing.T) {
 	}
 }
 
+// One choice sets either bit of the only cell, so both together never happen. The
+// search shows that before it asks the solver, and a solver that outlasts the
+// timeout leaves time to certify it.
+func TestSolveAutomatonKeepsNoPathAfterTimeout(t *testing.T) {
+	solver, solverHash := pinnedTool(t, "exec sleep 30")
+	checker, checkerHash := pinnedTool(t, "exit 0")
+	dir := t.TempDir()
+	source := []byte("synthetic rule\n")
+	authority, err := json.Marshal(automata.Contract{SchemaVersion: automata.Version, RequestID: "coin", SourceBinding: map[string]string{"synthetic:rule": validation.Digest(source)}, Assumptions: map[string]string{}, Model: automata.Model{Bits: 2, Rules: []automata.Rule{{Choices: 1, Table: "09"}}, Cells: []automata.Cell{{Rule: 0, Inputs: []int{}}}}, Start: "00", Goal: automata.Pattern{Mask: "03", Value: "03"}, Baseline: "00", ForwardLimit: 2, ReturnLimit: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := validation.Digest(authority)
+	manifest, err := json.Marshal(run.SourceManifest{SchemaVersion: "pouch-sources/v1", AuthoritySHA256: digest, RequestID: "coin", Sources: []run.Source{{ID: "synthetic:rule", File: "rule.txt", SHA256: validation.Digest(source)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string][]byte{"rule.txt": source, "authority.json": authority, "sources.json": manifest} {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := filepath.Join(dir, "result")
+	var out, errs bytes.Buffer
+	if got := Run(context.Background(), []string{"solve-automaton", "--authority", filepath.Join(dir, "authority.json"), "--authority-sha256", digest, "--request-id", "coin", "--sources", filepath.Join(dir, "sources.json"), "--out", result, "--solver", solver, "--solver-sha256", solverHash, "--checker", checker, "--checker-sha256", checkerHash, "--timeout", "2s"}, &out, &errs); got != 2 {
+		t.Fatalf("exit %d: %s", got, errs.String())
+	}
+	var summary struct {
+		Status   automata.Status `json:"status"`
+		Complete bool            `json:"complete"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Status != automata.StatusNoPathInModel || summary.Complete {
+		t.Fatalf("%s %s", out.String(), errs.String())
+	}
+	out.Reset()
+	if got := Run(context.Background(), []string{"automaton-verify", "--authority", filepath.Join(dir, "authority.json"), "--authority-sha256", digest, "--request-id", "coin", "--bundle", filepath.Join(result, "bundle.json")}, &out, &errs); got != 0 || !strings.Contains(out.String(), `"status": "NO_PATH_IN_MODEL"`) {
+		t.Fatalf("exit %d: %s %s", got, out.String(), errs.String())
+	}
+}
+
 func TestRenderSelectsTheAutomatonViewer(t *testing.T) {
 	dir := t.TempDir()
 	raw, err := json.Marshal(automata.Bundle{SchemaVersion: automata.BundleVersion, RequestID: "fixture", Diagnostics: []string{}})

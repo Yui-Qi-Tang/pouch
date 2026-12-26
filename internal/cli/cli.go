@@ -87,12 +87,12 @@ func output(w io.Writer, v any) error {
 	return e.Encode(v)
 }
 
-// verificationShare is the fraction of solve --timeout, as a divisor, that search
-// leaves for certification, so a timeout keeps the paths found so far.
+// verificationShare is the fraction of --timeout, as a divisor, that a search
+// leaves for certification, so a timeout keeps the answers found so far.
 const verificationShare = 10
 
 func searchContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	deadline, _ := ctx.Deadline() // solve always sets one.
+	deadline, _ := ctx.Deadline() // Both solve commands set one.
 	return context.WithDeadline(ctx, deadline.Add(-timeout/verificationShare))
 }
 

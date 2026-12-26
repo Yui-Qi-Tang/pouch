@@ -107,9 +107,10 @@ const recoveryNotes = {
   RETURN_FOUND_DETERMINISTIC: 'Replayed from the rule tables. It uses the same rule as the forward run, so it continues along the run rather than reversing it.',
   RETURN_FOUND_CHOICES: 'Replayed from the rule tables. It is one shortest return found by the solver.',
   NO_RETURN_IN_MODEL: 'The run closed without reaching the baseline, so this model has no return.',
-  RETURN_EXISTS_BEYOND_SEARCH_BOUND: 'The baseline is reached after the search limit, so the search itself found no return.',
+  NO_RETURN_CHOICES: 'No run of any length returns from this endpoint to the baseline, whatever the choices. Other runs that reach the goal may end elsewhere and were not examined.',
+  RETURN_EXISTS_BEYOND_SEARCH_BOUND: 'A run reaches the baseline, but only after the return limit.',
   ORBIT_NOT_CLOSED: 'The run neither reached the baseline nor repeated within the walked steps. A return may or may not exist.',
-  CHOICES_NOT_ENUMERATED: 'No return was found within the limit. Other choices were not ruled out, so this is not a proof of no return.',
+  CHOICES_NOT_ENUMERATED: 'No run returns within the limit. Longer runs were not settled, so this is not a proof of no return.',
   RETURN_SEARCH_INCOMPLETE: 'The return search did not finish.'
 };
 
@@ -120,18 +121,18 @@ function summarize() {
     setText('forward-note', (bundle.forward_verified ? 'Replayed from the rule tables. ' : 'Not verified. ') + (search.deterministic ? 'The system has no choices, so this is the only run.' : 'One shortest witness; other paths are not enumerated.'));
   } else {
     setText('forward-value', bundle.status === 'NO_PATH_IN_MODEL' ? 'No path in model' : bundle.status === 'NO_PATH_WITHIN_BOUND' ? 'No path within limit' : 'Not established');
-    setText('forward-note', bundle.status === 'NO_PATH_IN_MODEL' ? 'The run closed without reaching the goal.' : 'No run reached the goal within the checked lengths. This does not establish impossibility.');
+    setText('forward-note', bundle.status === 'NO_PATH_IN_MODEL' ? (search.deterministic ? 'The run closed without reaching the goal.' : 'No run of any length reaches the goal, whatever the choices.') : search.longer_run ? 'No run reached the goal within the checked lengths, but a run of ' + plural(steps(search.longer_run), 'step') + ' does.' : 'No run reached the goal within the checked lengths. This does not establish impossibility.');
   }
   const verified = bundle.recovery_status === 'RETURN_VERIFIED';
   const hasSteps = bundle.return_steps !== null;
   setText('recovery-value', verified ? plural(bundle.return_steps, 'step') : bundle.recovery_status === 'NO_RETURN_IN_MODEL' ? 'No return in model' : hasSteps ? 'Beyond limit: ' + plural(bundle.return_steps, 'step') : 'Unknown');
-  const key = verified ? (search.deterministic ? 'RETURN_FOUND_DETERMINISTIC' : 'RETURN_FOUND_CHOICES') : bundle.reason || bundle.recovery_status;
+  const key = verified ? (search.deterministic ? 'RETURN_FOUND_DETERMINISTIC' : 'RETURN_FOUND_CHOICES') : bundle.recovery_status === 'NO_RETURN_IN_MODEL' && !search.deterministic ? 'NO_RETURN_CHOICES' : bundle.reason || bundle.recovery_status;
   setText('recovery-note', recoveryNotes[key] || (search.forward ? '' : 'Recovery needs a forward run.'));
   const pill = document.createElement('span');
   pill.className = 'pill' + (bundle.status === 'REJECTED' ? ' bad' : bundle.complete ? ' ok' : '');
   pill.textContent = bundle.status;
   byId('run-value').replaceChildren(pill);
-  setText('run-note', bundle.complete ? 'Search and certification finished.' : (search.error ? 'Stopped: ' + search.error + '. ' : '') + 'Search and certification did not settle every question.');
+  setText('run-note', bundle.complete ? 'Search and certification finished.' : (search.error ? 'Stopped: ' + search.error + '. ' : '') + 'A step stopped early or a question stayed open.');
   const facts = [['Policy', search.policy], ['Lattice', display.kind + ' · ' + display.columns + ' × ' + display.rows + ' · ' + plural(bits, 'bit') + ' per cell'], ['Forward limit', search.forward_limit], ['Return limit', search.return_limit], ['Conclusion', bundle.conclusion_kind + ' · observed fact: ' + bundle.observed_fact]];
   if (bundle.diagnostics.length) facts.push(['Diagnostics', bundle.diagnostics.join(', ')]);
   byId('facts').replaceChildren(...facts.flatMap(([k, v]) => { const t = document.createElement('dt'), d = document.createElement('dd'); t.textContent = k; d.textContent = v; return [t, d]; }));

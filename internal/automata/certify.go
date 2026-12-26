@@ -76,7 +76,8 @@ type Bundle struct {
 // Certify checks the search result against the rule tables, without the CNF. For
 // a choice-free system it also walks the only run, which independently confirms
 // every UNSAT answer the shortest claims depend on, and can prove there is no
-// return when the run closes without reaching the baseline.
+// return when the run closes without reaching the baseline. With choices it checks
+// a NoRun claim instead, by closing sets of states that cover every run.
 func Certify(ctx context.Context, a *Authority, digest string, sources run.SourceManifest, result Result) (Bundle, error) {
 	b := Bundle{SchemaVersion: BundleVersion, ProjectVersion: "0.1.0-dev", RequestID: a.RequestID(), AuthoritySHA256: digest, Status: StatusInconclusive, ConclusionKind: "model_conditional_conclusion", Sources: sources, Bits: a.system.bits, Display: a.display, Search: result, RecoveryStatus: RecoveryUnknown, Diagnostics: []string{}}
 	err := certify(ctx, a, result, &b)
@@ -115,7 +116,13 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 		return refuse(errors.New("search statuses do not fit its evidence"))
 	}
 	budget := result.Options.MaxOrbitSteps
+	if err := a.checkBeyond(ctx, result, planning.DirectionForward, a.start, meets); err != nil {
+		return err
+	}
 	if result.Forward == nil {
+		if result.NoRun != nil {
+			b.Status = StatusNoPathInModel
+		}
 		if !result.ForwardComplete {
 			b.Diagnostics = append(b.Diagnostics, "RUN_NOT_FULLY_VERIFIED")
 			return nil
@@ -124,7 +131,9 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 			return refuse(err)
 		}
 		if !result.Deterministic {
-			b.Status = StatusNoPathWithinBound
+			if result.NoRun == nil {
+				b.Status = StatusNoPathWithinBound
+			}
 			b.Complete = result.Complete
 			return nil
 		}
@@ -168,6 +177,9 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 	b.ForwardVerified = true
 	b.Status = StatusFound
 	reached := func(state automaton.State) bool { return slices.Equal(state, a.baseline) }
+	if err := a.checkBeyond(ctx, result, planning.DirectionReturn, endpoint, reached); err != nil {
+		return err
+	}
 	switch {
 	case result.Return == nil || result.Return.Status == ReturnUnknown:
 		b.Reason = ReasonReturnSearchIncomplete
@@ -201,6 +213,10 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 			return refuse(err)
 		}
 		b.Reason = ReasonChoicesNotEnumerated
+		if result.Return.LongerRun != nil {
+			cost := len(result.Return.LongerRun.Choices)
+			b.ReturnSteps, b.Reason = &cost, ReasonReturnExistsBeyondSearchBound
+		}
 	default:
 		if err := result.checkLedger(planning.DirectionReturn, result.ReturnLimit, false); err != nil {
 			return refuse(err)
@@ -218,6 +234,9 @@ func certify(ctx context.Context, a *Authority, result Result, b *Bundle) error 
 		default:
 			b.Reason = ReasonOrbitNotClosed
 		}
+	}
+	if result.Return != nil && result.Return.NoRun != nil {
+		b.RecoveryStatus, b.Reason = RecoveryNoReturnInModel, ""
 	}
 	b.Complete = result.Complete && b.RecoveryStatus != RecoveryUnknown
 	if !b.Complete {
@@ -254,6 +273,49 @@ func (r Result) fits() bool {
 	default:
 		return r.Status == SearchFound && back != nil && (back.Status == ReturnFound || back.Status == ReturnNoneWithinBound)
 	}
+}
+
+// checkBeyond checks what a search claims about runs of every length from start,
+// in one direction. It uses neither the solver's answers nor the way the search
+// found its claims, but refuses a claim that contradicts a recorded answer.
+func (a *Authority) checkBeyond(ctx context.Context, result Result, direction planning.Direction, start automaton.State, reached func(automaton.State) bool) error {
+	limit, none, longer := result.ForwardLimit, result.NoRun, result.LongerRun
+	if direction == planning.DirectionReturn {
+		if result.Return == nil {
+			return nil
+		}
+		limit, none, longer = result.ReturnLimit, result.Return.NoRun, result.Return.LongerRun
+	}
+	if none == nil && longer == nil {
+		return nil
+	}
+	if result.Deterministic || none != nil && longer != nil {
+		return refuse(errors.New("claim about longer runs does not fit the search"))
+	}
+	for _, q := range result.Queries {
+		if q.Direction == direction && q.Status == planning.SolveSAT {
+			return refuse(errors.New("claim about longer runs contradicts a solver answer"))
+		}
+	}
+	if none != nil {
+		target := a.system.singleton(a.baseline)
+		if direction == planning.DirectionForward {
+			target = a.system.target(a.goal)
+		}
+		return a.system.excludes(ctx, start, target, *none, maxSetWork)
+	}
+	run, err := a.decodeTrace(*longer)
+	if err != nil {
+		return refuse(err)
+	}
+	if err := a.Replay(run); err != nil {
+		return refuse(err)
+	}
+	// An earlier hit would be a shorter run, perhaps within the limit.
+	if hit := slices.IndexFunc(run.States, reached); hit != len(run.Choices) || hit <= limit || !slices.Equal(run.States[0], start) {
+		return refuse(errors.New("longer run misses its start, its length or its first hit"))
+	}
+	return nil
 }
 
 // checkLedger requires the recorded queries of one direction to support a claim:

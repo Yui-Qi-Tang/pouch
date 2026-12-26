@@ -373,7 +373,7 @@ func reachable(a *Authority, start automaton.State, limit int) map[string]int {
 func TestSearchWithChoicesMatchesExhaustiveReachability(t *testing.T) {
 	r := rand.New(rand.NewPCG(11, 12))
 	lattice := Lattice{Rule: "fhp", Width: 2, Height: 2, Walls: []int{}}
-	checked, returned, missing := 0, 0, 0
+	checked, returned, beyond, missing := 0, 0, 0, 0
 	for attempt := 0; attempt < 400 && checked < 40; attempt++ {
 		start := make(automaton.State, 24)
 		for i := range start {
@@ -395,7 +395,7 @@ func TestSearchWithChoicesMatchesExhaustiveReachability(t *testing.T) {
 		if !ok {
 			t.Fatal(goal)
 		}
-		back, found := reachable(probe, state, 6)[encodeBits(start)]
+		back, found := reachable(probe, state, 1<<24)[encodeBits(start)]
 		s := testSpec(lattice, start)
 		s.Goal, s.ForwardLimit, s.ReturnLimit = exactGoal(state), 5, 6
 		_, a := prepare(t, s)
@@ -407,23 +407,28 @@ func TestSearchWithChoicesMatchesExhaustiveReachability(t *testing.T) {
 			t.Fatalf("forward: want %d, got %+v", cost, b)
 		}
 		switch {
-		case found:
+		case found && back <= 6:
 			returned++
 			if b.ReturnSteps == nil || *b.ReturnSteps != back || b.RecoveryStatus != RecoveryReturnVerified {
 				t.Fatalf("return: want %d, got %+v", back, b)
 			}
+		case found:
+			beyond++
+			if b.ReturnSteps == nil || *b.ReturnSteps != back || b.RecoveryStatus != RecoveryUnknown || b.Reason != ReasonReturnExistsBeyondSearchBound {
+				t.Fatalf("return beyond the limit: want %d, got %+v", back, b)
+			}
 		default:
 			missing++
-			if result.Return.Status != ReturnNoneWithinBound || b.RecoveryStatus != RecoveryUnknown || b.Reason != ReasonChoicesNotEnumerated {
+			if result.Return.Status != ReturnNoneWithinBound || b.RecoveryStatus != RecoveryNoReturnInModel {
 				t.Fatalf("no return: got %+v", b)
 			}
 		}
 		checked++
 	}
 	if checked < 40 || returned == 0 {
-		t.Fatalf("checked %d, returned %d, no return %d", checked, returned, missing)
+		t.Fatalf("checked %d, returned %d, beyond the limit %d, no return %d", checked, returned, beyond, missing)
 	}
-	t.Logf("checked %d: %d returns, %d with no return within the limit", checked, returned, missing)
+	t.Logf("checked %d: %d returns, %d beyond the limit, %d with no return", checked, returned, beyond, missing)
 }
 
 func TestSearchOptions(t *testing.T) {

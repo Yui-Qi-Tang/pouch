@@ -25,7 +25,7 @@ conversion between the two commands.
 | `verify` | `validation.Receipt` | Successful original-rule model-package validation. No `status` field is added to this receipt. |
 | `render` | `{status: "RENDERED", verification: "saved claims only; no re-verification"}` | HTML was rendered. No renewed proof/receipt validation. |
 | `automaton-prepare` | `pouch-automaton/v1` authority JSON | Rule tables of a caller-declared lattice gas. See [automata](../automata/README.md). |
-| `solve-automaton` | Summary JSON; result directory with `pouch-automaton-bundle/v1` and `index.html` | Searches an automaton authority. Exit codes follow `solve`. |
+| `solve-automaton` | Summary JSON; result directory with `pouch-automaton-bundle/v1` and `index.html` | Searches an automaton authority. `longer_run_steps` appears when a run longer than the forward limit reaches the goal. Exit codes follow `solve`. |
 | `automaton-verify` | `pouch-automaton-receipt/v1` | Saved claims match a recomputation from the caller's authority. No solver is run. Exit codes follow `verify`. |
 | `candidate-prepare` | v1 validation authority JSON | Compiled caller-declared options and constraints. |
 | `candidate-materialize` | `pouch-materialization/v1` | New rendered files/patch; `runtime_status=NOT_RUN`, no execution. |
@@ -92,9 +92,9 @@ the Command object directly. Credentials and local launcher paths are not
 portable result metadata.
 
 Search length bounds live in the authority. CLI `--max-paths` (default 1,000)
-and `--max-queries` (10,000) are positive resource budgets. `solve --timeout`
-defaults to 2 minutes for search/certification. Search stops at 90% of it, so
-certification can still check the paths found so far. `--query-timeout` defaults
+and `--max-queries` (10,000) are positive resource budgets. For `solve`
+and `solve-automaton`, `--timeout` defaults to 2 minutes for search/certification.
+Search stops at 90% of it, so certification can still check the answers found so far. `--query-timeout` defaults
 to 10 seconds per query, shared by its solver and checker. `--max-output-bytes`
 (16 MiB) limits each solver and checker output stream, and `--max-proof-bytes`
 (64 MiB) the DRAT proof given to the checker. AHE `--timeout` defaults to 1 minute. Duration flags

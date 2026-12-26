@@ -53,7 +53,7 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 	solverHash := f.String("solver-sha256", "", "pinned solver SHA-256")
 	checker := f.String("checker", "", "DRAT-trim executable")
 	checkerHash := f.String("checker-sha256", "", "pinned checker SHA-256")
-	timeout := f.Duration("timeout", 2*time.Minute, "whole search and verification budget")
+	timeout := f.Duration("timeout", 2*time.Minute, "whole search and verification budget; search stops at 90% so verification can finish")
 	queryTimeout := f.Duration("query-timeout", 10*time.Second, "budget shared by the solver and checker of one query")
 	maxQueries := f.Int("max-queries", 10000, "solver call resource limit")
 	maxVariables := f.Int("max-variables", 100000, "variables per formula")
@@ -106,8 +106,10 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 		fmt.Fprintln(errout, e)
 		return 2
 	}
+	searchCtx, stopSearch := searchContext(ctx, *timeout)
+	defer stopSearch()
 	// Errors are checked at the end, after the partial evidence is saved and sealed.
-	result, searchErr := automata.Search(ctx, a, runner, automata.WithMaxQueries(*maxQueries), automata.WithMaxVariables(*maxVariables), automata.WithMaxClauses(*maxClauses), automata.WithMaxLiterals(*maxLiterals), automata.WithMaxOrbitSteps(*maxOrbitSteps))
+	result, searchErr := automata.Search(searchCtx, a, runner, automata.WithMaxQueries(*maxQueries), automata.WithMaxVariables(*maxVariables), automata.WithMaxClauses(*maxClauses), automata.WithMaxLiterals(*maxLiterals), automata.WithMaxOrbitSteps(*maxOrbitSteps))
 	bundle, certErr := automata.Certify(ctx, a, *hash, in.Sources, result)
 	if *discardSATProof {
 		bundle.Diagnostics = append(bundle.Diagnostics, automata.SATProofsNotRetained)
@@ -137,11 +139,16 @@ func solveAutomaton(ctx context.Context, args []string, out, errout io.Writer) i
 	summary := struct {
 		Status         automata.Status         `json:"status"`
 		Complete       bool                    `json:"complete"`
+		LongerRunSteps *int                    `json:"longer_run_steps,omitempty"`
 		RecoveryStatus automata.RecoveryStatus `json:"recovery_status"`
 		Reason         automata.Reason         `json:"reason,omitempty"`
 		Queries        int                     `json:"queries"`
 		Bundle         string                  `json:"bundle"`
-	}{bundle.Status, bundle.Complete, bundle.RecoveryStatus, bundle.Reason, len(result.Queries), "bundle.json"}
+	}{bundle.Status, bundle.Complete, nil, bundle.RecoveryStatus, bundle.Reason, len(result.Queries), "bundle.json"}
+	if result.LongerRun != nil {
+		steps := len(result.LongerRun.Choices)
+		summary.LongerRunSteps = &steps
+	}
 	if e := output(out, summary); e != nil {
 		fmt.Fprintln(errout, e)
 		return 2

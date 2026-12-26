@@ -147,6 +147,44 @@ leaves the weaker answer. The limits of the finite format do not apply here. Que
 for every shorter length are repeated in full, so total cost grows with the square
 of the limit: a 4×4 return of 206 steps took 218 queries and about 29 seconds.
 
+## Runs of every length
+
+A length limit says nothing about longer runs. A choice-free system has one run,
+which certification walks. With choices there are too many runs to walk, so the
+search steps a set of states instead. For each state bit, a set records whether the
+bit may be 0, may be 1, or may be either. One step covers every input that the set
+allows and every choice, so no run ever leaves the sets. They close when each new
+set lies inside an earlier one. If none of them admits the goal, no run of any
+length reaches it. Cells that the goal does not depend on, directly or through other
+cells, may hold anything.
+
+A set treats its bits as independent, so it can also hold states that no run
+reaches. For example, take a cell where one choice sets either bit 0 or bit 1. A set
+that allows both values of both bits admits a state with both set, which never
+happens. Making separate sets for bit 0 being 0 and being 1, which keeps that bit
+*exact*, removes the mistake. Sets that one step produces with equal exact bits are
+merged into one. The search starts with no exact bits. It adds one when the sets
+seem to reach the goal but it finds no real run behind them, and in the end tries to
+drop each one again.
+
+Before any query, the search looks for one of two answers:
+
+| Field in `search` | Meaning |
+|---|---|
+| `no_run.exact_bits` | No run of any length reaches the goal. The list holds the addresses of the bits to keep exact. It is often empty. |
+| `longer_run` | A run that reaches the goal in more steps than the limit. |
+
+`search.return` has the same two fields for runs from the endpoint to the baseline.
+Certification does not trust either. It closes the sets again with the listed bits,
+and replays the longer run. The queries up to the limit still run, so the solver
+separately confirms a `no_run` for those lengths.
+
+Neither field appears when a run within the limit reaches the goal, or when the work
+budget for the question, a second or two, runs out first. In the second case it stays
+unknown whether a longer run exists. That is likely when the reason lies in many cells
+at once, such as a count that every step keeps: sets of independent bits cannot
+express a count, so nearly every cell would have to be exact.
+
 ## Certification
 
 `bundle.json` has schema `pouch-automaton-bundle/v1`, with the search result under
@@ -164,21 +202,29 @@ memory could list.
 | `recovery_status` | `reason` | Meaning |
 |---|---|---|
 | `RETURN_VERIFIED` | | A replayed return exists; `return_steps` is its length. |
-| `NO_RETURN_IN_MODEL` | | The run closed without reaching the baseline. |
-| `UNKNOWN` | `RETURN_EXISTS_BEYOND_SEARCH_BOUND` | The walk reached the baseline after `return_steps`, past the return limit. |
+| `NO_RETURN_IN_MODEL` | | No run from this endpoint reaches the baseline: the only run closed, or a `no_run` passed its check. |
+| `UNKNOWN` | `RETURN_EXISTS_BEYOND_SEARCH_BOUND` | The walk or a `longer_run` reached the baseline after `return_steps`, past the return limit. |
 | `UNKNOWN` | `ORBIT_NOT_CLOSED` | The walk stopped at its limit. A return may or may not exist. |
-| `UNKNOWN` | `CHOICES_NOT_ENUMERATED` | No return was found within the limit, and other runs were not ruled out. |
+| `UNKNOWN` | `CHOICES_NOT_ENUMERATED` | No return was found within the limit, and longer ones were not settled. |
 | `UNKNOWN` | `RETURN_SEARCH_INCOMPLETE` | The return search did not finish. |
 
-`complete` is true only when recovery is settled, and the exit code follows `solve`:
-0 for complete, 1 for rejected, 2 otherwise. An `UNKNOWN` recovery therefore exits
-with 2, even when the forward run is verified. Random lattices of 6×6 and larger
-are usually in this state: each of 15 sampled states took more than 200,000 steps
-to come back.
+With a forward run, `complete` is true only when recovery is settled. Without one,
+recovery stays `UNKNOWN`. The exit code follows `solve`: 0 for complete, 1 for
+rejected, 2 otherwise. A verified forward run with `UNKNOWN` recovery exits with 2.
+Random lattices of 6×6 and larger are usually in this state: each of 15 sampled
+states took more than 200,000 steps to come back.
 
 Certification also requires the query ledger to support each claim: verified
 UNSAT at every shorter length, then a verified answer at the claimed length. With
 choices no run can be walked, so this is what ties a shortest claim to the solver.
+
+With choices, two results need care:
+
+- Recovery is about the endpoint of the forward run shown. Another run may reach the
+  goal in a state that does have a return, or in one that does not.
+- `NO_PATH_IN_MODEL` and `NO_RETURN_IN_MODEL` can come with `complete` false and exit
+  code 2. The solver then stopped before the limit, but the checked `no_run` covers
+  every length.
 
 ## Verification
 
@@ -205,9 +251,14 @@ claims. It is false for a system with choices, and when the search stopped befor
 could make such a claim.
 
 This does not rerun the solver or recheck the saved CNF, assignments or proofs, so
-with choices a shortest or exhausted claim is only as good as its recorded queries.
+with choices a claim that a run is shortest, or that none exists within the limit, is
+only as good as its recorded queries. A `no_run` or `longer_run` is checked again from
+the rule tables. A longer run need not be the shortest one beyond the limit.
 A receipt is a conditional model conclusion, not approval to act. Bundles written
 before `bits` and `display` existed do not pass, because they lack those fields.
+Bundles written before `no_run` and `longer_run` still pass with the weaker
+conclusions they recorded. Older versions of this command refuse a bundle that has
+either field.
 
 ## Report
 
