@@ -83,7 +83,7 @@ repairs. Pouch can also work without AHE.
 
 ## Build and use
 
-Requires Go **1.27.3**. The Go module uses the standard library plus [Calx](https://github.com/Yui-Qi-Tang/calx) for CNF encoding and checked SAT execution. SAT search additionally requires caller-supplied CaDiCaL and DRAT-trim executables pinned by SHA-256; standalone model validation does not.
+Requires Go **1.27.5**. The Go module uses the standard library plus [Calx](https://github.com/Yui-Qi-Tang/calx) for CNF encoding and checked SAT execution. SAT search additionally requires caller-supplied CaDiCaL and DRAT-trim executables pinned by SHA-256; standalone model validation does not.
 
 ```sh
 go build -o bin/pouch ./cmd/pouch
